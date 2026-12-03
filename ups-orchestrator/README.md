@@ -792,6 +792,8 @@ ipmitool -I lanplus -H <BMC_IP> -U <user> -P <pass> chassis power status
 | `primary/ups-notify.conf` | 主机 `/etc/` | 告警配置：Webhook 地址、通道开关、事件开关。**含密钥，`chmod 600`** |
 | `primary/ups-heartbeat.sh` | 主机 `/usr/local/bin/` | **每日心跳 + 健康检查**：NMC 可达、UPS 状态、续航、文件完整性 |
 | `primary/ups-heartbeat.{service,timer}` | 主机 `/etc/systemd/system/` | 心跳定时器（每天 8:00，`Persistent=true` 断电后补跑） |
+| `primary/ups-inventory.py` | 主机 `/usr/local/bin/` | **资产快照工具**：init/import/export-json/validate/show/export-env，支持 SQLite 与 JSON |
+| `primary/inventory.example.json` | 参考（新建库时导入） | 快照格式示例：节点、机柜、关机顺序、UPS 参数 |
 | `dashboard/ups-dashboard.py` | 树莓派 `/opt/ups-dashboard/` | **只读状态面板后端**：SSE 推送 + UPS 指标 + 历史；绝不 SSH 节点 |
 | `dashboard/index.html` | 树莓派 `/opt/ups-dashboard/` | 面板前端：步骤卡片、进度条、横幅、历史回看，自适应手机 |
 | `primary/ups.conf` | 主机 `/etc/nut/` | snmp-ups 轮询 NMC-G2 |
@@ -1231,7 +1233,9 @@ NOTIFY_WECOM_WEBHOOK="https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=..."
 CMDB（资产台账）──► FSU（补充机柜位置、点位）──► 每日导出 inventory.json ──► 编排本地副本
 ```
 
-**契约文件**：`primary/inventory.example.json`（格式定义）、`primary/ups-inventory.py`（校验与转换工具）
+**契约文件**：`primary/inventory.example.json`（格式定义）、`primary/ups-inventory.py`（建库、导入、校验、导出）
+
+**存储**：编排本地用 **SQLite**（`inventory.db`），结构化且单文件、断电可读；FSU 导出 JSON 后 `import` 进库即可。
 
 **关键设计**：
 - 编排**只读本地快照**，断电时完全不访问 FSU
@@ -1268,6 +1272,26 @@ CMDB（资产台账）──► FSU（补充机柜位置、点位）──► �
 | `storage[]` / `recorders[]` | NAS 与 NVR 的关机方式 |
 | `shutdown_plan.commit_point_after` | 不可逆提交点位置（默认第 3 步之后） |
 
+### 存储格式：用 SQLite 存，用 JSON 看
+
+快照支持两种后端，**按扩展名自动识别**：
+
+| 格式 | 用途 | 何时用 |
+|---|---|---|
+| **`.db` / `.sqlite`** | **主存储**（推荐） | 正常使用 |
+| `.json` | 人可读、便于 diff 与手工编辑 | 导出查看、版本比对、临时手改 |
+
+**为什么主存储用 SQLite**：
+- 可按角色 / 机柜 / MON 标记**结构化查询**，不必全量遍历
+- 仍是**单文件**，断电时照常读，零服务依赖
+- 将来节点多了，按条件筛选比 JSON 方便得多
+
+**为什么保留 JSON 导出**：出故障或交接时，可直接打开看内容；SQLite 需要工具才能查。
+
+> **注意**：这里的 SQLite 只服务编排一个系统，**不与 FSU、CMDB 共享**。
+> 原因：SQLite 单写者，多系统并发写会锁库；放在网络共享盘上锁机制还会失效。
+> 共享资产数据仍走前面说的 MySQL 方案（`cmdb` / `fsu` / `shared` 三个 schema）。
+
 ### 使用
 
 ```bash
@@ -1275,26 +1299,73 @@ CMDB（资产台账）──► FSU（补充机柜位置、点位）──► �
 cp primary/ups-inventory.py /usr/local/bin/
 chmod +x /usr/local/bin/ups-inventory.py
 
-# 放置快照
+# 建库（从示例导入）
 mkdir -p /var/lib/ups-orchestrator
-cp primary/inventory.example.json /var/lib/ups-orchestrator/inventory.json
-# 按实际机房修改后校验
-ups-inventory.py validate /var/lib/ups-orchestrator/inventory.json
+ups-inventory.py init /var/lib/ups-orchestrator/inventory.db \
+    --from primary/inventory.example.json
 
-# 查看当前快照内容
-ups-inventory.py show /var/lib/ups-orchestrator/inventory.json
+# 校验
+ups-inventory.py validate /var/lib/ups-orchestrator/inventory.db
+
+# 查看（人类可读）
+ups-inventory.py show /var/lib/ups-orchestrator/inventory.db
+
+# 导出成 JSON（需要 diff 或手工看时）
+ups-inventory.py export-json /var/lib/ups-orchestrator/inventory.db > /tmp/inv.json
+```
+
+**日常流程**（FSU 接入后）：
+
+```
+FSU 每日导出 JSON  ──► ups-inventory import inventory.db <导出的.json>  ──► 编排读取
 ```
 
 配置文件中启用：
 
 ```bash
-INVENTORY_FILE=/var/lib/ups-orchestrator/inventory.json
+INVENTORY_FILE=/var/lib/ups-orchestrator/inventory.db
 INVENTORY_USE=1
 ```
 
+### 直接查库
+
+SQLite 的好处是随时能用 SQL 问问题：
+
+```bash
+sqlite3 /var/lib/ups-orchestrator/inventory.db "
+
+  -- 各类节点数量
+  SELECT shutdown_class, COUNT(*) FROM nodes GROUP BY shutdown_class;
+
+  -- 所有 MON 节点
+  SELECT id, mgmt_ip FROM nodes WHERE mon = 1;
+
+  -- 按机柜看机器分布
+  SELECT rack_id, GROUP_CONCAT(id) FROM nodes GROUP BY rack_id;
+
+  -- 快照时间
+  SELECT value FROM meta WHERE key = 'generated_at';
+"
+```
+
+### 表结构
+
+| 表 | 内容 |
+|---|---|
+| `meta` | 键值对：生成时间、来源、站点信息（`site_` 前缀）、提交点位置 |
+| `ups` | UPS 型号、容量、电池参数、关机策略 |
+| `rooms` / `racks` | 机房与机柜 |
+| `nodes` | **核心表**：节点、角色、机柜位置、MON 标记、iDRAC |
+| `storage` / `recorders` | NAS / NVR 的关机方式 |
+| `shutdown_plan` | 关机顺序与提交点 |
+
+索引建在 `nodes.shutdown_class`、`nodes.mon`、`nodes.rack_id`、`nodes.ups_id` 上——这四个是编排和面板最常查的维度。
+
 ### 安全约束
 
-**快照文件不得包含密码。** iDRAC 等凭据用 `auth_ref` 引用 `/etc/ups-secrets/<node>.pass`，由 `export-env` 时读取。
+**快照不得包含密码。** iDRAC 等凭据用 `auth_ref` 引用 `/etc/ups-secrets/<node>.pass`，由 `export-env` 时读取。
+
+**数据库文件权限**建议 `chmod 640`，属主 `root:nut`——它含机房拓扑与 IP，属于敏感信息。
 
 > 编排中的 `INVENTORY_FILE` 与告警的 `NOTIFY_CONF` 必须是不同文件。若相同，加载告警配置会覆盖编排刚读入的节点清单——脚本已加检测，遇到这种情况会**直接报错拒绝加载**。
 

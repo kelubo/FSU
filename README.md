@@ -51,14 +51,14 @@ FSU（Field Supervision Unit，现场监控单元）是直接面向机房设备�
 
 | 接口 | 方向 | 内容 | 时机 |
 |---|---|---|---|
-| **① 资产快照** | FSU → 编排 | `inventory.json`：节点清单、角色、机柜、MON 标记、iDRAC 地址、关机顺序 | **每日导出**，编排只读本地副本 |
+| **① 资产快照** | FSU → 编排 | 节点清单、角色、机柜、MON 标记、iDRAC 地址、关机顺序（JSON 交付，编排用 `ups-inventory import` 导入本地 SQLite） | **每日导出**，编排只读本地副本 |
 | **② 事件回传** | 编排 → FSU | 断电、越过提交点、关机完成、某步失败 | 事发即时，走编排的「通用 Webhook」通道 |
 
 **接口一解决"编排从哪知道要关哪些机器"**——不必手写主机名，从 FSU 的资产数据导出即可。
 
 **接口二解决"事后在哪查"**——编排把事件写进 FSU 的告警中心，可分级、派工单、留历史。但**编排同时也直接推送手机**，不能只依赖 FSU（断电时 FSU 已关）。
 
-快照格式见 `ups-orchestrator/primary/inventory.example.json`，校验工具 `ups-orchestrator/primary/ups-inventory.py`。
+快照格式见 `ups-orchestrator/primary/inventory.example.json`，导入与校验工具 `ups-orchestrator/primary/ups-inventory.py`。编排侧存储用 SQLite（单文件、断电可读），只服务自己，不与 FSU 共享。
 
 > ⚠️ **FSU 不承担关机职责**。它跑在 PVE 虚拟机上，断电时会被优先关闭——让它去关机等于让即将失去行动能力的人去执行任务。
 

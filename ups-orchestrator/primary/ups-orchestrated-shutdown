@@ -59,9 +59,12 @@ fi
 
 # ---------- 资产快照（优先于配置文件里的手工清单）----------
 # 快照由 FSU/CMDB 定期导出，路径与开关都在配置文件里。
+# 支持两种格式，按扩展名自动识别：
+#   .db / .sqlite / .sqlite3  → SQLite（推荐）
+#   .json                     → JSON
 # 设计原则：快照存在就用它，不存在就回退到配置文件的手工清单，
 # 这样"还没接入 FSU"和"已接入"两种状态都能工作。
-INVENTORY_FILE="${INVENTORY_FILE:-/var/lib/ups-orchestrator/inventory.json}"
+INVENTORY_FILE="${INVENTORY_FILE:-/var/lib/ups-orchestrator/inventory.db}"
 INVENTORY_USE="${INVENTORY_USE:-1}"
 INVENTORY_LOADED=0
 
@@ -252,7 +255,11 @@ log "配置文件：$CONFIG_FILE"
 
 # ---------- 资产来源说明 ----------
 if [ "$INVENTORY_LOADED" -eq 1 ]; then
-  log "资产快照：$INVENTORY_FILE（已校验通过，节点清单以快照为准）"
+  case "$INVENTORY_FILE" in
+    *.db|*.sqlite|*.sqlite3) INV_FMT="SQLite" ;;
+    *)                       INV_FMT="JSON" ;;
+  esac
+  log "资产快照：$INVENTORY_FILE（$INV_FMT，已校验通过，节点清单以快照为准）"
 elif [ "${INV_VALIDATE_FAILED:-0}" -eq 1 ]; then
   log "警告：资产快照 $INVENTORY_FILE 校验失败，已回退到配置文件中的手工清单"
   log "      请运行 ups-inventory.py validate 查看具体错误"
