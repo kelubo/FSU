@@ -1,0 +1,62 @@
+# ============================================================
+# FSU 机房动力环境监测系统 · Git 忽略规则
+# ============================================================
+
+# ---------- Go ----------
+.gotmp/
+*.exe
+*.exe~
+*.test
+*.out
+cmd/fsu-core/fsu-core
+cmd/fsu-driver-modbus/fsu-driver-modbus
+cmd/fsu-driver-rsnet/fsu-driver-rsnet
+bin/
+dist/
+*.log
+
+# ---------- 前端 ----------
+web/node_modules/
+web/dist/
+npm-debug.log*
+yarn-error.log*
+.pnpm-debug.log*
+
+# ---------- 运行时产物 ----------
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+*.sqlite3
+data/
+outbox/
+*.pid
+*.sock
+
+# ---------- 临时脚本（原型阶段的调试文件）----------
+_dc3_tmp.js
+_dom_smoke_tmp.js
+*_tmp.js
+*_tmp.py
+*~$*
+
+# ---------- 编辑器 / 系统 ----------
+.vscode/
+.idea/
+*.swp
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# ---------- 敏感配置 ----------
+# 真实凭据不要提交；需要时提交 *.example 版本
+*.local.yaml
+*.secret.yaml
+.env
+.env.*
+!.env.example
+
+# ---------- 备份文件 ----------
+*.bak
+*.orig
+*.rej

@@ -1,0 +1,39 @@
+# FSU 核心服务单元。
+# 用法：
+#   1. 将程序部署到 /opt/fsu（bin/、configs/、data/、web/）
+#   2. 将本文件复制到 /etc/systemd/system/fsu-core.service
+#   3. systemctl daemon-reload && systemctl enable --now fsu-core
+#
+# 只需为 fsu-core 配置 systemd；各 fsu-driver-* 由 fsu-core 按配置拉起和监管。
+
+[Unit]
+Description=FSU 机房动力环境监测核心服务
+Documentation=file:/opt/fsu/README.md
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=fsu
+Group=fsu
+# Modbus 串口通常属于 dialout 组；未使用串口时可删除此行
+SupplementaryGroups=dialout
+WorkingDirectory=/opt/fsu
+ExecStart=/opt/fsu/bin/fsu-core -config /opt/fsu/configs/sensors.yaml
+
+# 异常退出自动重启；fsu-core 会自行停止并重启驱动子进程
+Restart=always
+RestartSec=5s
+KillSignal=SIGTERM
+TimeoutStopSec=30s
+
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=fsu-core
+
+# outbox 与传感器数量增长时需要较多文件描述符
+LimitNOFILE=65536
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target

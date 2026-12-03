@@ -1,0 +1,1465 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>数据中心动环监控系统 · 原型</title>
+<style>
+  :root{
+    --bg:#0b1220; --bg2:#0f1728; --panel:#131e33; --panel2:#17243d; --line:#22324f;
+    --txt:#e2e8f0; --muted:#8ba0c0; --dim:#5b7096;
+    --cyan:#22d3ee; --blue:#3b82f6; --green:#22c55e; --amber:#f59e0b; --red:#ef4444; --purple:#a78bfa;
+    --crit:#ef4444; --major:#f97316; --minor:#eab308; --info:#3b82f6;
+    --shadow:0 4px 24px rgba(0,0,0,.35);
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--txt);font-family:"Microsoft YaHei",-apple-system,"Segoe UI",system-ui,sans-serif;font-size:13px;line-height:1.5;overflow:hidden}
+  ::-webkit-scrollbar{width:8px;height:8px}::-webkit-scrollbar-thumb{background:#2a3b5c;border-radius:6px}::-webkit-scrollbar-track{background:transparent}
+
+  /* 顶栏 */
+  .top{height:58px;display:flex;align-items:center;gap:18px;padding:0 22px;background:linear-gradient(90deg,#0e1a2f,#12213c);border-bottom:1px solid var(--line)}
+  .logo{display:flex;align-items:center;gap:10px;font-size:17px;font-weight:700;letter-spacing:.5px;white-space:nowrap}
+  .logo .ic{width:32px;height:32px;border-radius:9px;background:linear-gradient(135deg,var(--cyan),var(--blue));display:grid;place-items:center;font-size:17px;color:#04121f;box-shadow:0 0 18px rgba(34,211,238,.4)}
+  .logo small{color:var(--dim);font-weight:400;font-size:11px;margin-left:2px}
+  .top .site{margin-left:10px;display:flex;align-items:center;gap:8px;color:var(--muted)}
+  .top select{background:var(--panel);color:var(--txt);border:1px solid var(--line);border-radius:7px;padding:6px 10px;outline:none}
+  .top .spacer{flex:1}
+  .clock{font-family:ui-monospace,Consolas,monospace;color:var(--muted);font-size:12px;text-align:right;line-height:1.3}
+  .clock b{display:block;color:var(--txt);font-size:15px;font-weight:600}
+  .bell{position:relative;cursor:pointer;font-size:18px;padding:6px 10px;border-radius:8px}
+  .bell:hover{background:rgba(255,255,255,.06)}
+  .bell .dot{position:absolute;top:2px;right:2px;background:var(--red);color:#fff;font-size:10px;font-weight:700;min-width:17px;height:17px;border-radius:9px;display:grid;place-items:center;padding:0 4px;box-shadow:0 0 8px rgba(239,68,68,.6)}
+  .user{display:flex;align-items:center;gap:8px;color:var(--muted);font-size:12px}
+  .user .av{width:28px;height:28px;border-radius:50%;background:linear-gradient(135deg,#3b82f6,#a78bfa);display:grid;place-items:center;color:#fff;font-weight:700}
+
+  /* 主体 */
+  .app{display:flex;height:calc(100vh - 58px)}
+  .nav{width:190px;flex:none;background:var(--bg2);border-right:1px solid var(--line);padding:14px 10px;overflow-y:auto}
+  .nav .grp{font-size:10px;color:var(--dim);letter-spacing:1.5px;padding:10px 12px 6px;text-transform:uppercase}
+  .nav a{display:flex;align-items:center;gap:11px;padding:10px 13px;border-radius:9px;color:var(--muted);text-decoration:none;margin-bottom:3px;cursor:pointer;transition:.15s;border:1px solid transparent}
+  .nav a:hover{background:rgba(59,130,246,.1);color:var(--txt)}
+  .nav a.active{background:linear-gradient(90deg,rgba(34,211,238,.16),rgba(59,130,246,.08));color:var(--cyan);border-color:rgba(34,211,238,.25);font-weight:600}
+  .nav a .ni{font-size:16px;width:20px;text-align:center}
+  .nav a .nb{margin-left:auto;background:var(--red);color:#fff;font-size:10px;border-radius:9px;padding:1px 6px;font-weight:700}
+  .main{flex:1;overflow-y:auto;padding:18px 20px 40px;min-width:0}
+
+  /* 通用 */
+  .page{display:none}.page.show{display:block}
+  .ph{display:flex;align-items:baseline;gap:12px;margin-bottom:16px}
+  .ph h2{margin:0;font-size:19px;font-weight:700;letter-spacing:.5px}
+  .ph .sub{color:var(--muted);font-size:12px}
+  .ph .badge-live{margin-left:auto;display:flex;align-items:center;gap:6px;color:var(--green);font-size:12px}
+  .pulse{width:8px;height:8px;border-radius:50%;background:var(--green);box-shadow:0 0 0 0 rgba(34,197,94,.6);animation:pl 1.8s infinite}
+  @keyframes pl{70%{box-shadow:0 0 0 8px rgba(34,197,94,0)}100%{box-shadow:0 0 0 0 rgba(34,197,94,0)}}
+  .grid{display:grid;gap:14px}
+  .g4{grid-template-columns:repeat(4,minmax(0,1fr))}
+  .g3{grid-template-columns:repeat(3,minmax(0,1fr))}
+  .g2{grid-template-columns:repeat(2,minmax(0,1fr))}
+  @media(max-width:1200px){.g4{grid-template-columns:repeat(2,1fr)}.g3{grid-template-columns:repeat(2,1fr)}}
+  @media(max-width:820px){.g4,.g3,.g2{grid-template-columns:1fr}}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:12px;box-shadow:var(--shadow);overflow:hidden}
+  .card .ch{padding:12px 16px;border-bottom:1px solid var(--line);display:flex;align-items:center;gap:8px;font-weight:600;font-size:13px}
+  .card .ch .tag{margin-left:auto;font-size:11px;color:var(--dim);font-weight:400}
+  .card .cb{padding:15px 16px}
+  .card.flat .cb{padding:12px 16px}
+
+  /* KPI */
+  .kpi{position:relative;padding:16px 18px;border-radius:12px;background:var(--panel);border:1px solid var(--line);overflow:hidden}
+  .kpi::after{content:"";position:absolute;right:-18px;top:-18px;width:90px;height:90px;border-radius:50%;background:radial-gradient(circle,rgba(34,211,238,.1),transparent 70%)}
+  .kpi .lab{color:var(--muted);font-size:12px;display:flex;align-items:center;gap:7px}
+  .kpi .val{font-size:30px;font-weight:700;margin:8px 0 2px;font-family:ui-monospace,Consolas,monospace;letter-spacing:1px}
+  .kpi .unit{font-size:13px;color:var(--muted);font-weight:400;margin-left:3px}
+  .kpi .foot{font-size:11px;color:var(--dim)}
+  .kpi .foot b{color:var(--green)}.kpi .foot b.warn{color:var(--amber)}.kpi .foot b.bad{color:var(--red)}
+  .kpi.c-cyan .val{color:var(--cyan)}.kpi.c-green .val{color:var(--green)}.kpi.c-blue .val{color:var(--blue)}.kpi.c-red .val{color:var(--red)}.kpi.c-purple .val{color:var(--purple)}.kpi.c-amber .val{color:var(--amber)}
+
+  /* 机房示意 / 热力图 */
+  .room{position:relative;padding:18px;background:
+    linear-gradient(rgba(34,211,238,.045) 1px,transparent 1px) 0 0/100% 26px,
+    linear-gradient(90deg,rgba(34,211,238,.045) 1px,transparent 1px) 0 0/26px 100%,
+    var(--bg2);border-radius:10px;border:1px solid var(--line)}
+  .racks{display:grid;grid-template-columns:repeat(12,1fr);gap:8px}
+  .rack{height:56px;border-radius:6px;display:flex;flex-direction:column;align-items:center;justify-content:center;
+    font-size:10px;cursor:pointer;transition:.15s;border:1px solid rgba(255,255,255,.08);color:#06121f;font-weight:700}
+  .rack:hover{transform:translateY(-3px);box-shadow:0 6px 16px rgba(0,0,0,.5);z-index:2}
+  .rack small{font-size:9px;font-weight:500;opacity:.8}
+  .rack.sel{outline:2px solid #fff;outline-offset:2px}
+  .aisle{grid-column:1/-1;text-align:center;color:var(--dim);font-size:10px;letter-spacing:6px;padding:5px 0}
+  .legend{display:flex;gap:14px;align-items:center;margin-top:14px;font-size:11px;color:var(--muted);flex-wrap:wrap}
+  .legend i{display:inline-block;width:12px;height:12px;border-radius:3px;margin-right:5px;vertical-align:-2px}
+
+  /* 列表 */
+  .list{display:flex;flex-direction:column}
+  .li{display:flex;align-items:center;gap:10px;padding:10px 0;border-bottom:1px solid rgba(255,255,255,.05)}
+  .li:last-child{border-bottom:0}
+  .li .dotc{width:9px;height:9px;border-radius:50%;flex:none}
+  .li .t{flex:1;min-width:0}
+  .li .t b{font-weight:600;display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .li .t small{color:var(--dim);font-size:11px}
+  .li .v{font-family:ui-monospace,Consolas,monospace;text-align:right;white-space:nowrap}
+  .li .v b{font-size:15px}
+  .li .v small{display:block;color:var(--dim);font-size:10px}
+
+  /* 告警 */
+  .alarm{border-left:3px solid var(--line);padding:11px 14px;margin-bottom:9px;border-radius:0 8px 8px 0;background:var(--panel2);display:flex;gap:12px;align-items:flex-start}
+  .alarm.crit{border-left-color:var(--crit)}.alarm.major{border-left-color:var(--major)}.alarm.minor{border-left-color:var(--minor)}.alarm.info{border-left-color:var(--info)}
+  .alarm .lv{font-size:10px;font-weight:700;padding:2px 8px;border-radius:5px;white-space:nowrap;flex:none;margin-top:1px}
+  .alarm.crit .lv{background:rgba(239,68,68,.18);color:#fca5a5}.alarm.major .lv{background:rgba(249,115,22,.18);color:#fdba74}
+  .alarm.minor .lv{background:rgba(234,179,8,.18);color:#fde047}.alarm.info .lv{background:rgba(59,130,246,.18);color:#93c5fd}
+  .alarm .ai{flex:1;min-width:0}
+  .alarm .ai b{display:block;font-size:13px;margin-bottom:3px}
+  .alarm .ai small{color:var(--muted);font-size:11px}
+  .alarm .ai .meta{color:var(--dim);font-size:10px;margin-top:5px;font-family:ui-monospace,monospace}
+  .alarm .act{display:flex;gap:6px;align-items:center;flex:none}
+  .btn{background:var(--panel2);color:var(--txt);border:1px solid var(--line);border-radius:7px;padding:5px 11px;cursor:pointer;font-size:12px;transition:.15s}
+  .btn:hover{border-color:var(--cyan);color:var(--cyan)}
+  .btn.sm{padding:3px 8px;font-size:11px}
+  .btn.ok{background:rgba(34,197,94,.15);color:#86efac;border-color:rgba(34,197,94,.3)}
+  .ack{color:var(--dim);font-size:11px;white-space:nowrap}
+
+  /* 表格 */
+  table{width:100%;border-collapse:collapse;font-size:12px}
+  th,td{text-align:left;padding:9px 10px;border-bottom:1px solid rgba(255,255,255,.05)}
+  th{color:var(--muted);font-weight:600;font-size:11px;letter-spacing:.3px}
+  td{font-family:ui-monospace,Consolas,monospace}
+  td.name,th.name{font-family:inherit}
+  tr:hover td{background:rgba(255,255,255,.025)}
+  .st{display:inline-flex;align-items:center;gap:5px;font-size:11px;font-family:inherit}
+  .st::before{content:"";width:7px;height:7px;border-radius:50%;background:currentColor}
+  .st.ok{color:var(--green)}.st.warn{color:var(--amber)}.st.bad{color:var(--red)}.st.off{color:var(--dim)}
+
+  /* 进度条 */
+  .bar{height:7px;background:rgba(255,255,255,.07);border-radius:4px;overflow:hidden;margin-top:6px}
+  .bar>i{display:block;height:100%;border-radius:4px;transition:width .6s}
+
+  /* 曲线 */
+  .chartwrap{position:relative;height:260px}
+  canvas{width:100%;height:100%;display:block}
+  .chart-legend{display:flex;gap:16px;flex-wrap:wrap;font-size:11px;color:var(--muted);padding:6px 0 0}
+  .chart-legend i{display:inline-block;width:14px;height:3px;border-radius:2px;margin-right:6px;vertical-align:3px}
+  .seg{display:inline-flex;border:1px solid var(--line);border-radius:7px;overflow:hidden}
+  .seg button{background:transparent;color:var(--muted);border:0;padding:5px 11px;cursor:pointer;font-size:11px}
+  .seg button+button{border-left:1px solid var(--line)}
+  .seg button.active{background:var(--cyan);color:#04121f;font-weight:700}
+  .toolbar{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:14px}
+  .toolbar select{background:var(--panel);color:var(--txt);border:1px solid var(--line);border-radius:7px;padding:6px 10px;outline:none}
+
+  /* 设备卡 */
+  .dev{padding:14px;border-radius:10px;background:var(--panel2);border:1px solid var(--line)}
+  .dev .dh{display:flex;align-items:center;gap:9px;margin-bottom:10px}
+  .dev .dh .di{font-size:20px}
+  .dev .dh b{font-size:13px}
+  .dev .dh .st{margin-left:auto}
+  .kv{display:flex;justify-content:space-between;font-size:11px;padding:3px 0;color:var(--muted)}
+  .kv b{color:var(--txt);font-family:ui-monospace,Consolas,monospace;font-weight:500}
+
+  /* 安防 */
+  .cam{aspect-ratio:16/9;background:linear-gradient(135deg,#0d1a2e,#15243c);border:1px solid var(--line);border-radius:8px;display:grid;place-items:center;position:relative;overflow:hidden;color:var(--dim)}
+  .cam::after{content:"";position:absolute;inset:0;background:repeating-linear-gradient(0deg,transparent,transparent 3px,rgba(0,0,0,.12) 4px)}
+  .cam .rec{position:absolute;top:8px;left:8px;color:#fca5a5;font-size:10px;display:flex;gap:5px;align-items:center}
+  .cam .rec i{width:7px;height:7px;background:var(--red);border-radius:50%;animation:pl 1.5s infinite}
+  .cam .cname{position:absolute;bottom:8px;left:9px;font-size:11px;color:#cbd5e1}
+
+  /* 模态/提示 */
+  .mask{position:fixed;inset:0;background:rgba(0,0,0,.6);display:none;place-items:center;z-index:90;padding:20px;backdrop-filter:blur(3px)}
+  .mask.show{display:grid}
+  .modal{background:var(--panel);border:1px solid var(--line);border-radius:14px;width:min(560px,100%);box-shadow:0 24px 70px rgba(0,0,0,.6)}
+  .modal .hd{padding:15px 20px;border-bottom:1px solid var(--line);font-weight:700;display:flex;align-items:center;gap:8px}
+  .modal .bd{padding:18px 20px;max-height:70vh;overflow:auto}
+  .modal .ft{padding:13px 20px;border-top:1px solid var(--line);display:flex;justify-content:flex-end;gap:9px}
+  .toast{position:fixed;left:50%;bottom:28px;transform:translateX(-50%) translateY(20px);background:#1e293b;color:#e2e8f0;border:1px solid var(--line);
+    padding:10px 20px;border-radius:10px;font-size:13px;box-shadow:0 12px 30px rgba(0,0,0,.5);opacity:0;pointer-events:none;transition:.22s;z-index:99}
+  .toast.show{opacity:1;transform:translateX(-50%) translateY(0)}
+  .note{background:rgba(59,130,246,.1);border:1px solid rgba(59,130,246,.25);border-radius:8px;padding:10px 13px;color:#93c5fd;font-size:12px}
+
+  /* ===== 扩展模块样式 ===== */
+  .fld{margin-bottom:10px}.fld label{display:block;color:var(--muted);font-size:11px;margin-bottom:4px}
+  .fld input,.fld select{width:100%;background:var(--bg2);color:var(--txt);border:1px solid var(--line);border-radius:7px;padding:7px 9px;outline:none}
+  .fld input:focus,.fld select:focus{border-color:var(--cyan)}
+  /* 2.5D 机房 */
+  .room3d{perspective:1100px;height:430px;display:flex;align-items:center;justify-content:center;background:radial-gradient(ellipse at 50% 90%,rgba(34,211,238,.07),transparent 65%),var(--bg2);border-radius:10px;border:1px solid var(--line);overflow:hidden}
+  .floor{width:560px;height:330px;transform:rotateX(58deg) rotateZ(-45deg);transform-style:preserve-3d;position:relative;background:
+    linear-gradient(rgba(34,211,238,.10) 1px,transparent 1px) 0 0/100% 40px,
+    linear-gradient(90deg,rgba(34,211,238,.10) 1px,transparent 1px) 0 0/40px 100%,
+    #101c30;border:1px solid rgba(34,211,238,.25);box-shadow:inset 0 0 60px rgba(0,0,0,.6)}
+  .r3{position:absolute;width:34px;height:48px;transform-style:preserve-3d;cursor:pointer;border-radius:3px;transition:.2s}
+  .r3:hover{filter:brightness(1.4)}
+  .r3 .face{position:absolute;inset:0;background:var(--c);border:1px solid rgba(255,255,255,.25);border-radius:3px}
+  .r3 .top{background:var(--c);filter:brightness(1.25);transform:translateZ(28px)}
+  .r3 .front{background:var(--c);filter:brightness(.7);transform-origin:bottom;transform:rotateX(-90deg) translateY(48px)}
+  .r3 .side{background:var(--c);filter:brightness(.55);width:28px;transform-origin:left;transform:rotateY(90deg) translateX(0)}
+  .r3 .lbl{position:absolute;top:-18px;left:-6px;color:#cbd5e1;font-size:10px;transform:rotateZ(45deg) rotateX(-58deg);pointer-events:none}
+  .cold{position:absolute;background:repeating-linear-gradient(90deg,rgba(59,130,246,.25) 0 8px,transparent 8px 16px);border:1px dashed rgba(59,130,246,.4);border-radius:4px}
+  /* 配电单线图 */
+  .sld{display:flex;flex-direction:column;align-items:center;gap:0;padding:8px 0}
+  .sld-node{min-width:120px;border-radius:9px;padding:10px 14px;text-align:center;border:1px solid var(--line);background:var(--panel2);position:relative}
+  .sld-node b{display:block;font-size:12px}.sld-node small{color:var(--muted);font-size:10px}
+  .sld-node.ok{border-color:rgba(34,197,94,.4)}.sld-node.warn{border-color:rgba(245,158,11,.5)}
+  .sld-line{width:2px;height:34px;background:var(--cyan);position:relative;opacity:.6}
+  .sld-line::after{content:"";position:absolute;bottom:0;left:-4px;border-left:5px solid transparent;border-right:5px solid transparent;border-top:7px solid var(--cyan)}
+  .sld-bus{width:min(760px,100%);height:6px;background:linear-gradient(90deg,var(--cyan),var(--blue));border-radius:3px;margin:6px 0}
+  .sld-row{display:flex;gap:12px;justify-content:center;flex-wrap:wrap;width:100%}
+  .sld-row .sld-node{flex:1;min-width:130px;max-width:180px}
+  .sld-row .sld-line{height:22px}
+  /* U 位 */
+  .u-rack{width:190px;background:var(--panel2);border:1px solid var(--line);border-radius:8px;padding:8px}
+  .u-slot{height:15px;margin:2px 0;border-radius:3px;display:flex;align-items:center;padding:0 6px;font-size:9px;color:#04121f;font-weight:600;cursor:pointer;transition:.1s}
+  .u-slot:hover{filter:brightness(1.3);transform:scaleX(1.02)}
+  .u-slot.free{background:rgba(255,255,255,.05);border:1px dashed var(--line);color:var(--dim)}
+  /* 工单 */
+  .ticket{border:1px solid var(--line);border-radius:9px;padding:12px 14px;margin-bottom:9px;background:var(--panel2)}
+  .ticket .th{display:flex;align-items:center;gap:9px;margin-bottom:7px}
+  .ticket .th b{font-size:13px}.ticket .th .tid{color:var(--dim);font-family:ui-monospace,monospace;font-size:11px}
+  .ticket .body{color:var(--muted);font-size:11px;line-height:1.7}
+  .ticket .foot{display:flex;gap:8px;align-items:center;margin-top:9px}
+  .pill{font-size:10px;padding:2px 8px;border-radius:10px}
+  .pill.todo{background:rgba(245,158,11,.15);color:#fcd34d}.pill.doing{background:rgba(59,130,246,.15);color:#93c5fd}.pill.done{background:rgba(34,197,94,.15);color:#86efac}
+  /* 环形图 */
+  .donut-wrap{display:flex;align-items:center;gap:20px;flex-wrap:wrap}
+  .donut-legend{flex:1;min-width:150px}
+  .donut-legend .kv{margin-bottom:2px}
+  /* 手机 mockup */
+  .phone{width:290px;height:580px;background:#0a0f1a;border:9px solid #253450;border-radius:38px;box-shadow:0 20px 50px rgba(0,0,0,.6);overflow:hidden;position:relative;display:flex;flex-direction:column}
+  .phone .notch{position:absolute;top:0;left:50%;transform:translateX(-50%);width:95px;height:20px;background:#253450;border-radius:0 0 14px 14px;z-index:2}
+  .phone .pbar{padding:30px 14px 10px;display:flex;align-items:center;gap:8px;font-size:13px;font-weight:600}
+  .phone .pbody{flex:1;overflow-y:auto;padding:4px 12px 14px}
+  .notif{background:#1c2942;border:1px solid #2a3c5e;border-radius:10px;padding:10px 11px;margin-bottom:8px}
+  .notif .nt{font-size:11px;font-weight:600;display:flex;gap:6px;align-items:center}
+  .notif .nb{font-size:10px;color:#8ba0c0;margin-top:4px;line-height:1.5}
+  .notif .nm{font-size:9px;color:#5b7096;margin-top:5px}
+  .mcard{background:#131e33;border:1px solid #22324f;border-radius:10px;padding:11px;margin-bottom:9px}
+  .mkpi{display:flex;justify-content:space-between;font-size:10px;color:#8ba0c0;padding:3px 0}
+  .mkpi b{color:#e2e8f0;font-family:ui-monospace,monospace}
+  .pnav{display:flex;border-top:1px solid #22324f;padding:8px 0}
+  .pnav div{flex:1;text-align:center;font-size:10px;color:#5b7096}
+  .pnav div.on{color:var(--cyan)}
+  .pnav div span{display:block;font-size:15px;margin-bottom:2px}
+  .sw{width:34px;height:19px;border-radius:11px;background:#2a3b5c;position:relative;cursor:pointer;transition:.2s;display:inline-block;vertical-align:middle}
+  .sw i{position:absolute;top:2px;left:2px;width:15px;height:15px;border-radius:50%;background:#8ba0c0;transition:.2s}
+  .sw.on{background:var(--cyan)}.sw.on i{left:17px;background:#04121f}
+  .rule-row td{padding:7px 8px}
+  .nav a .nb.nv{background:var(--purple)}
+
+  /* 视频 AI 识别 */
+  .cams{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+  @media(max-width:1200px){.cams{grid-template-columns:repeat(2,1fr)}}
+  .camai{position:relative;aspect-ratio:16/10;border-radius:10px;overflow:hidden;border:1px solid var(--line);background:linear-gradient(160deg,#0c1b30,#132a3f 55%,#0b1526)}
+  .camai .scan{position:absolute;inset:0;background:repeating-linear-gradient(0deg,transparent 0 3px,rgba(34,211,238,.035) 3px 4px);pointer-events:none}
+  .camai .gridf{position:absolute;inset:0;background:linear-gradient(rgba(34,211,238,.06) 1px,transparent 1px) 0 0/100% 22px,linear-gradient(90deg,rgba(34,211,238,.06) 1px,transparent 1px) 0 0/22px 100%}
+  .camai .camtop{position:absolute;top:0;left:0;right:0;display:flex;align-items:center;gap:6px;padding:7px 9px;background:linear-gradient(#0009,transparent);font-size:11px;font-weight:600}
+  .camai .recdot{width:8px;height:8px;border-radius:50%;background:var(--red);box-shadow:0 0 8px var(--red);animation:pl 1.6s infinite}
+  .camai .camname{text-shadow:0 1px 3px #000}
+  .camai .camst{margin-left:auto;font-size:10px;padding:1px 6px;border-radius:8px;background:rgba(34,197,94,.18);color:#7ee2a0}
+  .camai .camst.hit{background:rgba(239,68,68,.2);color:#ff9a9a}
+  .camai .box{position:absolute;border:2px solid var(--red);border-radius:3px;box-shadow:0 0 0 1px #0005 inset}
+  .camai .box .bl{position:absolute;top:-16px;left:-2px;background:var(--red);color:#fff;font-size:9px;padding:1px 5px;border-radius:3px;white-space:nowrap}
+  .camai .box.amber{border-color:var(--amber)}.camai .box.amber .bl{background:var(--amber);color:#1a1200}
+  .camai .camfoot{position:absolute;bottom:0;left:0;right:0;display:flex;justify-content:space-between;padding:6px 9px;background:linear-gradient(transparent,#000b);font-size:10px;color:#9fb4d4}
+  .aievt{display:flex;gap:10px;align-items:center;padding:9px 10px;border-bottom:1px solid var(--line)}
+  .aievt:last-child{border-bottom:0}
+  .aievt .thumb{width:52px;height:38px;flex:none;border-radius:5px;background:linear-gradient(140deg,#123,#245);border:1px solid var(--line);position:relative;overflow:hidden}
+  .aievt .thumb::after{content:"";position:absolute;inset:0;background:repeating-linear-gradient(0deg,transparent 0 3px,rgba(34,211,238,.06) 3px 4px)}
+  .aievt .ei{flex:1;min-width:0}
+  .aievt .et{font-size:12px;font-weight:600;display:flex;gap:7px;align-items:center}
+  .aievt .em{font-size:10px;color:var(--dim);margin-top:3px}
+  .aievt .conf{font-family:ui-monospace,monospace;color:var(--cyan);font-size:11px}
+  .alg{display:flex;align-items:center;gap:8px;padding:7px 0;border-bottom:1px solid var(--line)}
+  .alg:last-child{border-bottom:0}
+  .alg .an{flex:1}
+  .alg .as{font-size:10px;color:var(--dim)}
+
+  /* 机器人巡检 */
+  .bots{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+  .bot{border:1px solid var(--line);border-radius:10px;padding:13px;background:var(--panel2)}
+  .bot .bh{display:flex;align-items:center;gap:9px;margin-bottom:10px}
+  .bot .bh .bi{width:36px;height:36px;border-radius:9px;background:linear-gradient(135deg,var(--purple),var(--blue));display:grid;place-items:center;font-size:19px}
+  .bot .bh .bn{font-weight:600}
+  .bot .bh .bs{margin-left:auto;font-size:10px;padding:2px 8px;border-radius:8px;background:rgba(34,197,94,.16);color:#7ee2a0}
+  .bot .bm{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;text-align:center}
+  .bot .bm div{background:var(--bg2);border-radius:7px;padding:7px 4px}
+  .bot .bm b{display:block;font-family:ui-monospace,monospace;font-size:15px;color:var(--cyan)}
+  .bot .bm span{font-size:10px;color:var(--dim)}
+  .bot .battery{height:5px;border-radius:3px;background:#2a3b5c;margin-top:10px;overflow:hidden}
+  .bot .battery i{display:block;height:100%;background:linear-gradient(90deg,var(--green),var(--cyan))}
+  .pipeline{display:flex;gap:0;align-items:center;flex-wrap:wrap}
+  .pnode{flex:1;min-width:96px;text-align:center;padding:12px 6px;border:1px solid var(--line);border-radius:9px;background:var(--panel2);position:relative}
+  .pnode .pn{font-size:20px}.pnode .pt{font-size:11px;margin-top:4px}.pnode .ps{font-size:10px;color:var(--dim);margin-top:2px}
+  .pnode.done{border-color:rgba(34,197,94,.4)}.pnode.done .ps{color:var(--green)}
+  .pnode.cur{border-color:var(--cyan);box-shadow:0 0 0 1px var(--cyan),0 0 18px rgba(34,211,238,.18)}
+  .pnode.cur .pt{color:var(--cyan)}
+  .parrow{color:var(--dim);padding:0 5px;font-size:16px}
+
+  /* 故障预测 */
+  .health{display:flex;align-items:center;gap:10px;padding:8px 0;border-bottom:1px solid var(--line)}
+  .health:last-child{border-bottom:0}
+  .health .hname{width:88px;flex:none;font-size:12px}
+  .health .hbar{flex:1;height:9px;background:#1b2942;border-radius:5px;overflow:hidden}
+  .health .hbar i{display:block;height:100%;border-radius:5px}
+  .health .hv{width:34px;text-align:right;font-family:ui-monospace,monospace;font-size:12px}
+  .risk{display:flex;gap:9px;align-items:flex-start;padding:10px;border-radius:9px;background:var(--panel2);border:1px solid var(--line);margin-bottom:9px}
+  .risk .ri{font-size:18px}
+  .risk .rt{font-size:12px;font-weight:600}
+  .risk .rd{font-size:10px;color:var(--muted);margin-top:3px;line-height:1.5}
+
+  /* 协议接入 */
+  .proto{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:11px}
+  @media(max-width:1200px){.proto{grid-template-columns:repeat(2,1fr)}}
+  .pcard{border:1px solid var(--line);border-radius:10px;padding:13px;background:var(--panel2)}
+  .pcard .ph2{display:flex;align-items:center;gap:9px;margin-bottom:8px}
+  .pcard .pi{width:34px;height:34px;border-radius:8px;display:grid;place-items:center;font-size:16px;background:rgba(59,130,246,.16)}
+  .pcard .pt2{font-weight:600;font-size:13px}
+  .pcard .pd{font-size:10px;color:var(--dim)}
+  .pcard .pstat{margin-left:auto;font-size:10px;padding:2px 7px;border-radius:8px;background:rgba(34,197,94,.16);color:#7ee2a0}
+
+  /* 值班巡检 */
+  .cal{display:grid;grid-template-columns:repeat(7,1fr);gap:6px}
+  .cal .cd{min-height:74px;border:1px solid var(--line);border-radius:8px;padding:6px;background:var(--panel2)}
+  .cal .cd .dn{font-size:11px;color:var(--muted);margin-bottom:4px}
+  .cal .cd.today{border-color:var(--cyan);box-shadow:0 0 0 1px var(--cyan) inset}
+  .cal .cd .shift{font-size:9px;padding:2px 5px;border-radius:5px;margin-bottom:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .cal .cd .sh-m{background:rgba(59,130,246,.18);color:#93c5fd}
+  .cal .cd .sh-a{background:rgba(245,158,11,.16);color:#fcd34d}
+  .cal .cd .sh-n{background:rgba(167,139,250,.16);color:#c4b5fd}
+  .point{display:flex;gap:9px;align-items:center;padding:8px 0;border-bottom:1px solid var(--line)}
+  .point:last-child{border-bottom:0}
+  .point .pic{width:30px;height:30px;border-radius:8px;background:rgba(34,211,238,.12);display:grid;place-items:center;font-size:14px;flex:none}
+  .point .pn2{flex:1;font-size:12px}
+  .point .pn2 small{display:block;color:var(--dim);font-size:10px;margin-top:2px}
+</style>
+</head>
+<body>
+
+<header class="top">
+  <div class="logo"><span class="ic">◈</span> 数据中心动环监控 <small>DATACENTER FSU</small></div>
+  <div class="site">机房 <select id="siteSel"><option>主数据中心 · A栋3层</option><option>灾备机房 · B栋1层</option><option>边缘节点 · 5G机房</option></select></div>
+  <div class="spacer"></div>
+  <div class="clock"><b id="clkTime">--:--:--</b><span id="clkDate">----</span></div>
+  <div class="bell" id="bell" title="告警">🔔<span class="dot" id="bellDot">3</span></div>
+  <div class="user"><span class="av">管</span> 管理员</div>
+</header>
+
+<div class="app">
+  <nav class="nav" id="nav">
+    <div class="grp">监控</div>
+    <a data-p="overview" class="active"><span class="ni">▦</span>监控总览</a>
+    <a data-p="power"><span class="ni">⚡</span>供配电</a>
+    <a data-p="env"><span class="ni">🌡</span>环境监控</a>
+    <a data-p="hvac"><span class="ni">❄</span>空调新风</a>
+    <a data-p="security"><span class="ni">🔒</span>安防消防</a>
+    <div class="grp">管理</div>
+    <a data-p="alarms"><span class="ni">⚠</span>告警中心<span class="nb" id="navAlarmCnt">3</span></a>
+    <a data-p="history"><span class="ni">📈</span>历史曲线</a>
+    <a data-p="devices"><span class="ni">🖥</span>设备管理</a>
+    <div class="grp">告警闭环</div>
+    <a data-p="alarmcfg"><span class="ni">⚙</span>告警策略</a>
+    <a data-p="tickets"><span class="ni">📋</span>工单管理<span class="nb" id="navTicketCnt">2</span></a>
+    <div class="grp">分析</div>
+    <a data-p="energy"><span class="ni">🔋</span>能效分析</a>
+    <div class="grp">可视化</div>
+    <a data-p="dc3d"><span class="ni">🏗</span>机房 3D</a>
+    <a data-p="sld"><span class="ni">⚡</span>配电单线图</a>
+    <a data-p="racku"><span class="ni">🗄</span>机柜 U 位</a>
+    <div class="grp">协同</div>
+    <a data-p="mobile"><span class="ni">📱</span>移动端预览</a>
+    <div class="grp">智能</div>
+    <a data-p="aivision"><span class="ni">🎥</span>视频 AI 识别<span class="nb nv" id="navAiCnt">2</span></a>
+    <a data-p="robot"><span class="ni">🤖</span>机器人巡检</a>
+    <a data-p="predict"><span class="ni">🔮</span>故障预测</a>
+    <div class="grp">接入运维</div>
+    <a data-p="integration"><span class="ni">🔌</span>协议接入</a>
+    <a data-p="patrol"><span class="ni">🗓</span>值班巡检</a>
+  </nav>
+
+  <main class="main" id="main">
+
+    <!-- ============ 总览 ============ -->
+    <section class="page show" id="p-overview">
+      <div class="ph"><h2>监控总览</h2><span class="sub">主数据中心 · A栋3层</span><span class="badge-live"><i class="pulse"></i> 实时采集中</span></div>
+      <div class="grid g4" style="margin-bottom:14px">
+        <div class="kpi c-cyan"><div class="lab">⏱ PUE 电能使用效率</div><div class="val" id="kpiPue">1.42</div><div class="foot">目标 ≤ <b>1.5</b> · 优秀水平</div></div>
+        <div class="kpi c-blue"><div class="lab">⚡ 当前总负载</div><div class="val"><span id="kpiLoad">286</span><span class="unit">kW</span></div><div class="foot">IT 负载 214kW · 制冷 <b>72kW</b></div></div>
+        <div class="kpi c-green"><div class="lab">🖥 在线设备</div><div class="val"><span id="kpiDev">128</span><span class="unit">/ 132</span></div><div class="foot">4 台离线 · 在线率 <b>97.0%</b></div></div>
+        <div class="kpi c-red"><div class="lab">⚠ 活动告警</div><div class="val" id="kpiAlarm">3</div><div class="foot"><b class="bad" id="kpiCrit">1</b> 严重 · <b class="warn">2</b> 重要</div></div>
+      </div>
+
+      <div class="grid" style="grid-template-columns:1.55fr 1fr;margin-bottom:14px">
+        <div class="card"><div class="ch">🏢 机房机柜温度云图 <span class="tag">A区 · 24 个机柜 · 单位 ℃</span></div>
+          <div class="cb">
+            <div class="room"><div class="racks" id="rackGrid"></div>
+              <div class="legend">
+                <span><i style="background:#22c55e"></i>正常 18-27℃</span>
+                <span><i style="background:#eab308"></i>偏高 27-30℃</span>
+                <span><i style="background:#f97316"></i>警告 30-32℃</span>
+                <span><i style="background:#ef4444"></i>危险 &gt;32℃</span>
+                <span style="margin-left:auto;color:var(--dim)">点击机柜查看详情</span>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="card"><div class="ch">🚨 实时告警 <span class="tag"><a data-goto="alarms" style="color:var(--cyan);cursor:pointer;text-decoration:none">查看全部 →</a></span></div>
+          <div class="cb" style="max-height:330px;overflow:auto" id="ovAlarms"></div>
+        </div>
+      </div>
+
+      <div class="grid g3">
+        <div class="card flat"><div class="ch">🌡 环境概览</div><div class="cb" id="ovEnv"></div></div>
+        <div class="card flat"><div class="ch">⚡ 供电概览</div><div class="cb" id="ovPower"></div></div>
+        <div class="card flat"><div class="ch">❄ 制冷概览</div><div class="cb" id="ovHvac"></div></div>
+      </div>
+    </section>
+
+    <!-- ============ 供配电 ============ -->
+    <section class="page" id="p-power">
+      <div class="ph"><h2>供配电监控</h2><span class="sub">市电 / UPS / 电池组 / 配电柜 PDU</span><span class="badge-live"><i class="pulse"></i> 实时</span></div>
+      <div class="grid g4" style="margin-bottom:14px">
+        <div class="kpi c-green"><div class="lab">市电输入</div><div class="val"><span id="pwMains">380</span><span class="unit">V</span></div><div class="foot">A相 · 频率 <b>50.0Hz</b></div></div>
+        <div class="kpi c-cyan"><div class="lab">UPS 输出负载率</div><div class="val"><span id="pwUpsLoad">62</span><span class="unit">%</span></div><div class="foot">容量 500kVA · 当前 <b>310kVA</b></div></div>
+        <div class="kpi c-blue"><div class="lab">电池组电压</div><div class="val"><span id="pwBat">432</span><span class="unit">V</span></div><div class="foot">后备时间 <b>约 18 分钟</b></div></div>
+        <div class="kpi c-purple"><div class="lab">本月用电量</div><div class="val"><span>182,460</span><span class="unit">kWh</span></div><div class="foot">估算电费 <b>¥ 156,000</b></div></div>
+      </div>
+      <div class="grid g2" style="margin-bottom:14px">
+        <div class="card"><div class="ch">🔌 UPS 主机状态</div><div class="cb" id="upsList"></div></div>
+        <div class="card"><div class="ch">🔋 电池组 / 配电柜</div><div class="cb" id="pduList"></div></div>
+      </div>
+      <div class="card"><div class="ch">📊 配电回路负载 <span class="tag">点击回路查看曲线</span></div><div class="cb" id="circuitBars"></div></div>
+    </section>
+
+    <!-- ============ 环境 ============ -->
+    <section class="page" id="p-env">
+      <div class="ph"><h2>环境监控</h2><span class="sub">温湿度 / 漏水 / 烟感 / 粉尘 / 压差</span><span class="badge-live"><i class="pulse"></i> 实时</span></div>
+      <div class="grid g4" style="margin-bottom:14px">
+        <div class="kpi c-cyan"><div class="lab">平均温度</div><div class="val"><span id="envTemp">24.3</span><span class="unit">℃</span></div><div class="foot">设定 22±2℃ · <b>正常</b></div></div>
+        <div class="kpi c-blue"><div class="lab">平均湿度</div><div class="val"><span id="envHum">48</span><span class="unit">%RH</span></div><div class="foot">设定 40-60% · <b>正常</b></div></div>
+        <div class="kpi c-green"><div class="lab">漏水检测</div><div class="val" style="font-size:22px">全部正常</div><div class="foot">12 个测点 · 无漏水</div></div>
+        <div class="kpi c-red"><div class="lab">烟感状态</div><div class="val" style="font-size:22px;color:var(--amber)">1 处告警</div><div class="foot">B区走廊 · <b class="bad">需核查</b></div></div>
+      </div>
+      <div class="grid g2" style="margin-bottom:14px">
+        <div class="card"><div class="ch">🌡 温湿度传感器 <span class="tag">RS485 Modbus / WiFi</span></div><div class="cb" style="max-height:360px;overflow:auto" id="sensorList"></div></div>
+        <div class="card"><div class="ch">💧 漏水 / 烟感 / 粉尘测点</div><div class="cb" style="max-height:360px;overflow:auto" id="envPoints"></div></div>
+      </div>
+      <div class="note">💡 与现有 FSU 项目对应：温湿度采集（RS485 Modbus + WiFi 温湿度计）、InfluxDB 长期存储已实现；漏水/烟感/粉尘为规划扩展点位，原型中先模拟展示。</div>
+    </section>
+
+    <!-- ============ 空调 ============ -->
+    <section class="page" id="p-hvac">
+      <div class="ph"><h2>空调新风</h2><span class="sub">精密空调 / 新风机 / 冷冻水</span><span class="badge-live"><i class="pulse"></i> 实时</span></div>
+      <div class="grid g4" style="margin-bottom:14px" id="hvacKpi"></div>
+      <div class="grid g2" id="hvacCards"></div>
+    </section>
+
+    <!-- ============ 安防消防 ============ -->
+    <section class="page" id="p-security">
+      <div class="ph"><h2>安防消防</h2><span class="sub">门禁 / 视频 / 消防主机 / 红外</span></div>
+      <div class="grid g2" style="margin-bottom:14px">
+        <div class="card"><div class="ch">🚪 门禁状态</div><div class="cb" id="doors"></div></div>
+        <div class="card"><div class="ch">🧯 消防主机</div><div class="cb" id="firePanel"></div></div>
+      </div>
+      <div class="card"><div class="ch">📹 视频监控 <span class="tag">4 路预览 · 模拟画面</span></div><div class="cb"><div class="grid g4" id="cams"></div></div></div>
+    </section>
+
+    <!-- ============ 告警中心 ============ -->
+    <section class="page" id="p-alarms">
+      <div class="ph"><h2>告警中心</h2><span class="sub">分级告警 / 确认 / 派单</span></div>
+      <div class="toolbar">
+        <div class="seg" id="alarmFilter">
+          <button data-f="all" class="active">全部</button><button data-f="active">未确认</button>
+          <button data-f="crit">严重</button><button data-f="major">重要</button><button data-f="minor">一般</button>
+        </div>
+        <select id="alarmDev"><option value="">全部设备</option></select>
+        <span style="margin-left:auto;color:var(--muted)" id="alarmStat"></span>
+      </div>
+      <div id="alarmList"></div>
+    </section>
+
+    <!-- ============ 历史曲线 ============ -->
+    <section class="page" id="p-history">
+      <div class="ph"><h2>历史曲线</h2><span class="sub">长期存储于 InfluxDB 3.x · 保留期 1 年</span></div>
+      <div class="toolbar">
+        <select id="histPoint">
+          <option value="temp">A01机柜温度</option><option value="hum">A区相对湿度</option>
+          <option value="load">UPS 负载率</option><option value="pue">PUE</option>
+          <option value="power">总有功功率</option>
+        </select>
+        <div class="seg" id="histRange">
+          <button data-r="1h">近1小时</button><button data-r="6h">近6小时</button><button data-r="24h" class="active">近24小时</button><button data-r="7d">近7天</button>
+        </div>
+        <button class="btn sm" id="btnRefreshChart">🔄 刷新</button>
+      </div>
+      <div class="card"><div class="ch">📈 <span id="histTitle">A01机柜温度</span> <span class="tag" id="histMeta"></span></div>
+        <div class="cb"><div class="chartwrap"><canvas id="chart"></canvas></div>
+          <div class="chart-legend"><span><i style="background:#22d3ee"></i>实时值</span><span><i style="background:#eab308"></i>告警上限</span><span><i style="background:#3b82f6"></i>告警下限</span></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============ 设备管理 ============ -->
+    <section class="page" id="p-devices">
+      <div class="ph"><h2>设备管理</h2><span class="sub">设备台账 / 在线状态 / 采集配置</span></div>
+      <div class="card"><div class="ch">🖥 设备列表 <span class="tag" id="devStat"></span></div>
+        <div class="cb" style="overflow:auto"><table id="devTable"></table></div>
+      </div>
+    </section>
+
+    <!-- ============ 告警策略 ============ -->
+    <section class="page" id="p-alarmcfg">
+      <div class="ph"><h2>告警策略</h2><span class="sub">阈值规则 / 分级 / 通知渠道</span></div>
+      <div class="card" style="margin-bottom:14px"><div class="ch">🎯 阈值规则 <span class="tag">满足条件即触发对应级别告警 · <button class="btn sm" id="btnAddRule">＋ 新增规则</button></span></div>
+        <div class="cb" style="overflow:auto"><table id="ruleTable"></table></div>
+      </div>
+      <div class="card"><div class="ch">📢 通知渠道 <span class="tag">告警触发后按级别推送</span></div>
+        <div class="cb"><div class="grid g2" id="channels"></div>
+          <div class="note" style="margin-top:14px">💡 对接真实系统时：邮件走 SMTP，微信走企业微信机器人 Webhook，钉钉走钉钉机器人，短信走短信网关。此原型仅演示配置与开关。</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============ 工单管理 ============ -->
+    <section class="page" id="p-tickets">
+      <div class="ph"><h2>工单管理</h2><span class="sub">告警转工单 / 处理流转 / SOP 预案</span></div>
+      <div class="toolbar"><div class="seg" id="ticketFilter"><button data-f="all" class="active">全部</button><button data-f="todo">待处理</button><button data-f="doing">处理中</button><button data-f="done">已完成</button></div>
+        <span style="margin-left:auto;color:var(--muted)" id="ticketStat"></span></div>
+      <div class="grid" style="grid-template-columns:1.5fr 1fr">
+        <div id="ticketList"></div>
+        <div class="card"><div class="ch">📖 SOP 处置预案</div><div class="cb" id="sopList"></div></div>
+      </div>
+    </section>
+
+    <!-- ============ 能效分析 ============ -->
+    <section class="page" id="p-energy">
+      <div class="ph"><h2>能效分析</h2><span class="sub">PUE 趋势 / 能耗分项 / 月度报表</span></div>
+      <div class="grid g4" style="margin-bottom:14px">
+        <div class="kpi c-cyan"><div class="lab">当前 PUE</div><div class="val">1.42</div><div class="foot">较上月 <b>↓ 0.03</b></div></div>
+        <div class="kpi c-green"><div class="lab">年化节电</div><div class="val">8.6<span class="unit">万kWh</span></div><div class="foot">优化措施累计</div></div>
+        <div class="kpi c-blue"><div class="lab">IT 负载率</div><div class="val">68<span class="unit">%</span></div><div class="foot">仍有扩容空间</div></div>
+        <div class="kpi c-purple"><div class="lab">制冷 COP</div><div class="val">3.8</div><div class="foot">高效运行区间</div></div>
+      </div>
+      <div class="grid g2" style="margin-bottom:14px">
+        <div class="card"><div class="ch">📈 PUE 趋势对比 <span class="tag">近 12 个月</span></div><div class="cb"><div class="chartwrap" style="height:230px"><canvas id="pueChart"></canvas></div></div></div>
+        <div class="card"><div class="ch">🍰 能耗分项占比 <span class="tag">本月</span></div><div class="cb"><div class="donut-wrap"><canvas id="donutChart" width="190" height="190" style="width:190px;height:190px"></canvas><div class="donut-legend" id="donutLegend"></div></div></div></div>
+      </div>
+      <div class="card"><div class="ch">📅 月度用电报表 <span class="tag"><button class="btn sm" id="btnExportReport">⇩ 导出 CSV</button></span></div>
+        <div class="cb" style="overflow:auto"><table id="reportTable"></table></div>
+      </div>
+    </section>
+
+    <!-- ============ 机房 3D ============ -->
+    <section class="page" id="p-dc3d">
+      <div class="ph"><h2>机房 3D</h2><span class="sub">2.5D 俯视 / 冷热通道 / 温度分布</span><span class="badge-live"><i class="pulse"></i> 实时</span></div>
+      <div class="card"><div class="ch">🏗 A 区机房俯视图 <span class="tag">点击机柜查看详情 · 颜色=进风温度</span></div>
+        <div class="cb"><div class="room3d"><div class="floor" id="floor3d"></div></div>
+          <div class="legend">
+            <span><i style="background:#22c55e"></i>正常</span><span><i style="background:#eab308"></i>偏高</span>
+            <span><i style="background:#ef4444"></i>危险</span><span><i style="background:rgba(59,130,246,.4)"></i>冷通道</span>
+            <span style="margin-left:auto;color:var(--dim)">鼠标悬停高亮</span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============ 配电单线图 ============ -->
+    <section class="page" id="p-sld">
+      <div class="ph"><h2>配电单线图</h2><span class="sub">市电 → UPS → 配电柜 → 机柜 供电路径</span></div>
+      <div class="card"><div class="ch">⚡ 供配电拓扑 <span class="tag">绿色=正常 · 橙色=告警</span></div>
+        <div class="cb"><div class="sld" id="sld"></div></div>
+      </div>
+    </section>
+
+    <!-- ============ 机柜 U 位 ============ -->
+    <section class="page" id="p-racku">
+      <div class="ph"><h2>机柜 U 位</h2><span class="sub">42U 机柜空间占用 / 设备管理</span></div>
+      <div class="toolbar"><select id="uRackSel"><option value="A01">A01 机柜</option><option value="A06">A06 机柜</option><option value="B07">B07 机柜</option><option value="B12">B12 机柜</option></select>
+        <span style="color:var(--muted)" id="uStat"></span></div>
+      <div class="grid" style="grid-template-columns:220px 1fr">
+        <div class="card"><div class="ch">🗄 <span id="uRackTitle">A01 机柜</span></div><div class="cb" style="display:flex;justify-content:center"><div class="u-rack" id="uRack"></div></div></div>
+        <div class="card"><div class="ch">📋 已部署设备</div><div class="cb" id="uDevices"></div></div>
+      </div>
+    </section>
+
+    <!-- ============ 移动端预览 ============ -->
+    <section class="page" id="p-mobile">
+      <div class="ph"><h2>移动端预览</h2><span class="sub">告警推送 / 移动首页 / 巡检打卡</span></div>
+      <div class="toolbar"><div class="seg" id="phoneTab"><button data-t="push" class="active">告警推送</button><button data-t="home">移动首页</button><button data-t="inspect">巡检打卡</button></div></div>
+      <div style="display:flex;gap:28px;flex-wrap:wrap;justify-content:center">
+        <div class="phone"><div class="notch"></div><div class="pbar"><span>◈</span><span id="phoneTitle">告警通知</span><span style="margin-left:auto;font-size:11px">16:25</span></div><div class="pbody" id="phoneBody"></div><div class="pnav" id="phoneNav"></div></div>
+        <div style="max-width:420px">
+          <div class="card"><div class="ch">📲 推送设置</div><div class="cb" id="pushSettings"></div></div>
+          <div class="note" style="margin-top:14px">移动 APP 正式开发按你的规划走 Kotlin 原生；此原型仅演示信息架构与交互形态，不涉及技术选型。</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============ 视频 AI 识别 ============ -->
+    <section class="page" id="p-aivision">
+      <div class="ph"><h2>视频 AI 识别</h2><span class="sub">智能安防 / 烟火检测 / 入侵识别 / 行为分析</span><span class="badge-live"><i class="pulse"></i>AI 实时分析</span></div>
+      <div class="grid g4" style="margin-bottom:14px">
+        <div class="kpi c-blue"><div class="lab">🎥 接入摄像头</div><div class="val">24<span class="unit">路</span></div><div class="foot">在线 <b>23</b> · 离线 <b class="bad">1</b></div></div>
+        <div class="kpi c-purple"><div class="lab">🧠 今日 AI 事件</div><div class="val" id="aiEventCnt">6<span class="unit">起</span></div><div class="foot">误报率 <b>2.3%</b></div></div>
+        <div class="kpi c-red"><div class="lab">🚨 待处置告警</div><div class="val" id="aiPendingCnt">2<span class="unit">起</span></div><div class="foot">严重 <b class="bad">1</b> · 一般 <b class="warn">1</b></div></div>
+        <div class="kpi c-cyan"><div class="lab">⚡ 推理延迟</div><div class="val">86<span class="unit">ms</span></div><div class="foot">GPU 利用率 <b>54%</b></div></div>
+      </div>
+      <div class="card" style="margin-bottom:14px"><div class="ch">🎬 实时视频 · AI 目标框 <span class="tag" id="camTag">点击画面查看事件</span></div>
+        <div class="cb"><div class="cams" id="camGrid"></div></div>
+      </div>
+      <div class="grid g2">
+        <div class="card"><div class="ch">📋 AI 识别事件流 <span class="tag" id="aiEvtTag">最近 6 条</span></div><div class="cb" style="padding:0" id="aiEvents"></div></div>
+        <div class="card"><div class="ch">⚙ 识别算法配置</div><div class="cb" id="aiAlgos"></div>
+          <div class="cb" style="border-top:1px solid var(--line)"><div class="note">AI 识别结果需人工复核后联动告警，避免误报。当前演示数据含 <b style="color:var(--amber)">1 条疑似误报</b>（安全帽识别）。</div></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============ 机器人巡检 ============ -->
+    <section class="page" id="p-robot">
+      <div class="ph"><h2>机器人巡检</h2><span class="sub">巡检机器人 / 任务调度 / 异常处理</span><span class="badge-live"><i class="pulse"></i>1 台执行中</span></div>
+      <div class="grid g4" style="margin-bottom:14px">
+        <div class="kpi c-cyan"><div class="lab">🤖 在线机器人</div><div class="val">2<span class="unit">/ 3 台</span></div><div class="foot">1 台充电中</div></div>
+        <div class="kpi c-blue"><div class="lab">📍 今日巡检点</div><div class="val">86<span class="unit">个</span></div><div class="foot">已完成 <b>61</b> · 剩余 25</div></div>
+        <div class="kpi c-red"><div class="lab">⚠ 发现异常</div><div class="val">3<span class="unit">处</span></div><div class="foot">含 <b class="bad">1</b> 处温度异常</div></div>
+        <div class="kpi c-green"><div class="lab">✓ 完成率</div><div class="val">71<span class="unit">%</span></div><div class="foot">较昨日 <b>+4%</b></div></div>
+      </div>
+      <div class="card" style="margin-bottom:14px"><div class="ch">🤖 机器人状态</div><div class="cb"><div class="bots" id="botGrid"></div></div></div>
+      <div class="card" style="margin-bottom:14px"><div class="ch">🗺 当前巡检任务 · R-01 机房A区例行巡检 <span class="tag">开始 15:40 · 预计 25 分钟</span></div>
+        <div class="cb"><div class="pipeline" id="pipe"></div></div>
+      </div>
+      <div class="card"><div class="ch">📋 巡检发现记录 <span class="tag">今日</span></div><div class="cb" style="padding:0" id="botFindings"></div></div>
+    </section>
+
+    <!-- ============ 故障预测 ============ -->
+    <section class="page" id="p-predict">
+      <div class="ph"><h2>故障预测</h2><span class="sub">设备健康度 / 趋势预测 / 风险预警</span><span class="badge-live"><i class="pulse"></i>模型推理中</span></div>
+      <div class="grid g4" style="margin-bottom:14px">
+        <div class="kpi c-green"><div class="lab">💚 平均健康度</div><div class="val">87<span class="unit">分</span></div><div class="foot">较上月 <b class="bad">-2</b></div></div>
+        <div class="kpi c-red"><div class="lab">🔴 高风险设备</div><div class="val">2<span class="unit">台</span></div><div class="foot">需重点关注</div></div>
+        <div class="kpi c-purple"><div class="lab">🎯 预测准确率</div><div class="val">91.4<span class="unit">%</span></div><div class="foot">近 3 个月回溯验证</div></div>
+        <div class="kpi c-amber"><div class="lab">📢 本月预警</div><div class="val">7<span class="unit">条</span></div><div class="foot">已处置 <b>5</b> · 待处置 <b class="warn">2</b></div></div>
+      </div>
+      <div class="card" style="margin-bottom:14px"><div class="ch">📈 趋势预测 · <select id="predMetric" style="background:var(--panel);color:var(--txt);border:1px solid var(--line);border-radius:6px;padding:3px 7px;font-size:11px"><option value="temp">精密空调压缩机温度</option><option value="vib">UPS 风机振动</option><option value="battery">电池组内阻</option></select> <span class="tag">虚线为模型预测区间</span></div>
+        <div class="cb"><div class="chartwrap" style="height:300px"><canvas id="predChart"></canvas></div>
+          <div class="chart-legend"><span><i style="background:var(--cyan)"></i>历史实测</span><span><i style="background:var(--amber)"></i>预测值</span><span><i style="background:rgba(239,68,68,.5)"></i>故障阈值</span></div>
+        </div>
+      </div>
+      <div class="grid g2">
+        <div class="card"><div class="ch">💚 关键设备健康度评分</div><div class="cb" id="healthList"></div></div>
+        <div class="card"><div class="ch">🔮 风险预警 <span class="tag">未来 30 天</span></div><div class="cb" id="riskList"></div></div>
+      </div>
+    </section>
+
+    <!-- ============ 协议接入 ============ -->
+    <section class="page" id="p-integration">
+      <div class="ph"><h2>协议接入</h2><span class="sub">南向采集协议 / 北向接口 / 第三方对接</span></div>
+      <div class="card" style="margin-bottom:14px"><div class="ch">🔌 南向采集协议 <span class="tag">设备侧接入</span></div><div class="cb"><div class="proto" id="protoGrid"></div></div></div>
+      <div class="grid g2">
+        <div class="card"><div class="ch">📤 北向接口 <span class="tag">对上对接</span></div><div class="cb" style="padding:0" id="northList"></div></div>
+        <div class="card"><div class="ch">🔗 第三方系统对接</div><div class="cb" style="padding:0" id="thirdList"></div></div>
+      </div>
+      <div class="note" style="margin-top:14px">此页对应 FSU 项目 README 中「规划中」的接入能力。现有 FSU 已跑通 Modbus/WiFi 温湿度采集，原型展示的是完整接入矩阵的规划形态。</div>
+    </section>
+
+    <!-- ============ 值班巡检 ============ -->
+    <section class="page" id="p-patrol">
+      <div class="ph"><h2>值班巡检</h2><span class="sub">值班排班 / 巡检计划 / 巡检点</span></div>
+      <div class="card" style="margin-bottom:14px"><div class="ch">🗓 本周值班表 <span class="tag" id="weekTag">11月17日 - 11月23日</span></div>
+        <div class="cb"><div class="cal" id="calGrid"></div>
+          <div class="legend" style="margin-top:12px"><span><i class="legi" style="background:#3b82f6"></i>早班 08-16</span><span><i class="legi" style="background:#f59e0b"></i>中班 16-24</span><span><i class="legi" style="background:#a78bfa"></i>夜班 00-08</span></div>
+        </div>
+      </div>
+      <div class="grid g2">
+        <div class="card"><div class="ch">📋 巡检计划</div><div class="cb" style="padding:0" id="patrolPlans"></div></div>
+        <div class="card"><div class="ch">📍 巡检点位 <span class="tag">共 12 点</span></div><div class="cb" id="patrolPoints"></div></div>
+      </div>
+    </section>
+
+  </main>
+</div>
+
+<div class="mask" id="rackMask"><div class="modal">
+  <div class="hd">🗄 <span id="rackTitle">机柜详情</span></div>
+  <div class="bd" id="rackBody"></div>
+  <div class="ft"><button class="btn" onclick="closeMask('rackMask')">关闭</button></div>
+</div></div>
+
+<div class="mask" id="alarmMask"><div class="modal">
+  <div class="hd">⚠ 告警处理</div>
+  <div class="bd" id="alarmBody"></div>
+  <div class="ft"><button class="btn" onclick="closeMask('alarmMask')">取消</button><button class="btn ok" id="btnConfirmAlarm">确认告警</button></div>
+</div></div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+/* ================= 状态与数据 ================= */
+const LV={crit:{n:'严重',c:'crit'},major:{n:'重要',c:'major'},minor:{n:'一般',c:'minor'},info:{n:'提示',c:'info'}};
+const state={page:'overview',alarmFilter:'all',histRange:'24h',histPoint:'temp',selectedRack:null,ticketFilter:'all',phoneTab:'push',predMetric:'temp'};
+
+/* 扩展模块数据 */
+let thresholds=[
+  {id:'t1',point:'A区机柜温度',op:'>',val:'27',lv:'minor',channel:'微信',enabled:true},
+  {id:'t2',point:'B区机柜温度',op:'>',val:'32',lv:'crit',channel:'微信,短信',enabled:true},
+  {id:'t3',point:'相对湿度',op:'<',val:'40',lv:'minor',channel:'邮件',enabled:true},
+  {id:'t4',point:'UPS负载率',op:'>',val:'80',lv:'major',channel:'微信',enabled:true},
+  {id:'t5',point:'电池组电压',op:'<',val:'420',lv:'minor',channel:'邮件',enabled:false},
+  {id:'t6',point:'漏水检测',op:'=',val:'漏水',lv:'major',channel:'微信,短信',enabled:true}
+];
+let channels=[
+  {id:'email',name:'邮件',ic:'✉',desc:'运维组邮箱组',on:true},
+  {id:'wechat',name:'企业微信',ic:'💬',desc:'机房运维群机器人',on:true},
+  {id:'dingtalk',name:'钉钉',ic:'◈',desc:'告警通知群',on:false},
+  {id:'sms',name:'短信',ic:'📱',desc:'值班手机 138****6621',on:true}
+];
+let tickets=[
+  {id:'WO-20241117-01',title:'B区温度超过危险阈值',from:'严重告警 · TH-B07',status:'doing',owner:'张工',time:'16:21',sop:'高温处置 SOP',log:['16:22 已派单给张工','16:25 现场检查空调出风与小盲板']},
+  {id:'WO-20241117-02',title:'2号精密空调通讯中断',from:'重要告警 · AC-02',status:'todo',owner:'李工',time:'16:18',sop:'空调通讯故障 SOP',log:['16:19 已派单给李工']},
+  {id:'WO-20241117-03',title:'烟感探测器告警',from:'重要告警 · SD-B走廊',status:'done',owner:'王工',time:'16:05',sop:'消防误报核查 SOP',log:['16:10 现场核查为误报','16:15 复位并归档']}
+];
+const sops=[
+  ['高温处置 SOP','① 确认空调运行与设定温度 → ② 检查气流组织/盲板 → ③ 临时降载或加风扇 → ④ 复测温度'],
+  ['空调通讯故障 SOP','① 检查空调控制器电源 → ② 检查通讯线/串口 → ③ 重启通讯模块 → ④ 验证数据上报'],
+  ['消防误报核查 SOP','① 现场确认无火情 → ② 检查探测器灰尘 → ③ 复位主机 → ④ 记录归档'],
+  ['市电中断 SOP','① 确认 UPS 切换与负载 → ② 检查市电进线开关 → ③ 启动发电机（如超时）→ ④ 通报并记录']
+];
+const uDevices={
+  A01:[['42-40','核心交换机 SW-01'],['38-36','服务器 SRV-01'],['34-32','服务器 SRV-02'],['30-28','服务器 SRV-03'],['26-24','存储 STOR-01']],
+  A06:[['42-38','防火墙 FW-01'],['36-34','负载均衡 LB-01'],['32-28','服务器 SRV-10']],
+  B07:[['42-40','服务器 SRV-20'],['38-36','服务器 SRV-21'],['34-30','数据库 DB-01']],
+  B12:[['42-36','虚拟化主机 ESXi-01'],['34-30','虚拟化主机 ESXi-02']]
+};
+const energyRows=[
+  ['2026-11','182,460','79,800','62,300','24,100','16,260','1.42'],
+  ['2026-10','191,230','82,100','65,400','26,300','17,430','1.45'],
+  ['2026-09','188,750','80,500','64,200','25,800','18,250','1.46'],
+  ['2026-08','205,410','85,200','69,800','28,600','21,810','1.51'],
+  ['2026-07','210,330','86,000','71,200','30,100','23,030','1.53'],
+  ['2026-06','198,620','83,400','67,500','27,900','19,820','1.49']
+];
+
+/* ---- 智能 / 接入 / 运维 模块数据 ---- */
+const aiCams=[
+  {id:'CAM-A07',name:'A区07柜',rec:true,type:'温度异常',lv:'crit',box:{l:38,t:30,w:30,h:44},label:'B07 高温',hit:true},
+  {id:'CAM-B走廊',name:'B区走廊',rec:true,type:'人员入侵',lv:'major',box:{l:20,t:38,w:22,h:50},label:'人员 98%',hit:true},
+  {id:'CAM-配电室',name:'配电室',rec:true,type:'未戴安全帽',lv:'minor',box:{l:55,t:34,w:18,h:42},label:'安全帽 71%',amber:true},
+  {id:'CAM-A01',name:'A区01柜',rec:true},
+  {id:'CAM-入口',name:'机房入口',rec:true},
+  {id:'CAM-B12',name:'B区12柜',rec:false}
+];
+const aiEvents=[
+  {t:'16:24:31',cam:'A区07柜',type:'设备温度异常',lv:'crit',conf:'96.8%',handled:false},
+  {t:'16:22:07',cam:'B区走廊',type:'非授权人员入侵',lv:'major',conf:'98.2%',handled:false},
+  {t:'16:15:44',cam:'配电室',type:'未戴安全帽',lv:'minor',conf:'71.3%',handled:false,maybe:true},
+  {t:'15:58:12',cam:'机房入口',type:'人员通行记录',lv:'info',conf:'99.1%',handled:true},
+  {t:'15:41:29',cam:'B区12柜',type:'区域越界（已复位）',lv:'info',conf:'93.5%',handled:true},
+  {t:'15:20:03',cam:'A区01柜',type:'烟雾识别（误报）',lv:'info',conf:'64.0%',handled:true,maybe:true}
+];
+const aiAlgos=[
+  {id:'fire',name:'烟火识别',desc:'检测明火与烟雾',on:true},
+  {id:'intrude',name:'人员入侵',desc:'非工作时段越界',on:true},
+  {id:'helmet',name:'安全帽检测',desc:'未佩戴安全帽',on:true},
+  {id:'stay',name:'区域滞留',desc:'异常长时间停留',on:false},
+  {id:'crowd',name:'人员聚集',desc:'聚集密度告警',on:false}
+];
+const bots=[
+  {id:'R-01',name:'机房巡检机器人 1 号',ic:'🤖',st:'执行中',stc:'ok',task:'A区例行巡检',battery:78,pos:'A区 06 柜附近',done:61,total:86},
+  {id:'R-02',name:'机房巡检机器人 2 号',ic:'🦾',st:'充电中',stc:'idle',task:'待命中',battery:36,pos:'充电基座',done:41,total:86},
+  {id:'R-03',name:'机房巡检机器人 3 号',ic:'🤖',st:'离线',stc:'off',task:'—',battery:12,pos:'未知',done:0,total:86}
+];
+const pipeNodes=[
+  {n:'🚪',t:'入口起点',s:'15:40 通过',done:true},
+  {n:'🌡',t:'温湿度采集',s:'12 个点位',done:true},
+  {n:'🔊',t:'异响检测',s:'8 个点位',done:true},
+  {n:'📷',t:'表计识别',s:'正在执行',cur:true},
+  {n:'🔌',t:'PDU 检查',s:'待执行'},
+  {n:'🏁',t:'返回基座',s:'待执行'}
+];
+const botFindings=[
+  {t:'16:18',ic:'🌡',title:'B07 柜进风温度 34.2℃',desc:'红外测温异常，已自动关联温湿度传感器告警，同步派发工单 WO-20241117-01。',lv:'crit'},
+  {t:'16:09',ic:'🔊',title:'A区12柜异响 68dB',desc:'高于基线 12dB，建议检查服务器风扇，已生成巡检记录待人工复核。',lv:'major'},
+  {t:'15:52',ic:'💧',title:'B区空调下方地面湿滑',desc:'疑似冷凝水，已通知保洁并标记为观察点，下次巡检复查。',lv:'minor'}
+];
+const healthData=[
+  {name:'UPS-01',v:62,c:'var(--red)'},
+  {name:'空调AC-02',v:48,c:'var(--red)'},
+  {name:'电池组BAT-01',v:76,c:'var(--amber)'},
+  {name:'精密空调AC-01',v:88,c:'var(--green)'},
+  {name:'配电柜PDU-A',v:92,c:'var(--green)'},
+  {name:'温湿度传感网',v:95,c:'var(--green)'}
+];
+const risks=[
+  {ic:'🔋',t:'UPS-01 电池组内阻持续上升',d:'近 30 天内阻上升 18%，按当前趋势预计 <b style="color:var(--red)">21 天后</b> 可能无法满足后备时间要求。建议安排容量测试与更换评估。',lv:'crit'},
+  {ic:'❄',t:'精密空调 AC-02 通讯不稳定',d:'通讯中断频次近一周增加 3 倍，预测 <b style="color:var(--amber)">14 天内</b> 可能发生完全失联。建议检查通讯模块与线路。',lv:'major'},
+  {ic:'🌡',t:'B07 柜热点趋势恶化',d:'温度与当前严重告警一致，若不干预预计 <b style="color:var(--red)">6 小时后</b> 影响相邻机柜。建议立即执行高温处置 SOP。',lv:'crit'},
+  {ic:'⚡',t:'PDU-B 三相不平衡',d:'三相电流偏差 12%，尚在安全范围，建议下个维护窗口调整负载分配。',lv:'minor'}
+];
+const predSeries={
+  temp:{unit:'℃',threshold:75,base:58,label:'压缩机温度'},
+  vib:{unit:'mm/s',threshold:4.5,base:2.1,label:'风机振动'},
+  battery:{unit:'mΩ',threshold:9.0,base:5.2,label:'电池组内阻'}
+};
+const protocols=[
+  {ic:'🔌',name:'Modbus TCP/RTU',desc:'温湿度 / 电表 / 水表采集',stat:'运行中',pts:126},
+  {ic:'🌐',name:'SNMP v2c/v3',desc:'UPS / 网络设备 / PDU',stat:'运行中',pts:84},
+  {ic:'🧩',name:'OPC UA',desc:'空调 / 冷水机组 / 消防',stat:'运行中',pts:57},
+  {ic:'📡',name:'MQTT',desc:'无线传感器 / 边缘节点',stat:'运行中',pts:39},
+  {ic:'🔧',name:'BACnet',desc:'楼宇自控 / 新风系统',stat:'已配置',pts:0},
+  {ic:'🖧',name:'IPMI / Redfish',desc:'服务器硬件健康采集',stat:'已配置',pts:0},
+  {ic:'📟',name:'串口 ASCII',desc:'老旧设备 / 发电机',stat:'待启用',pts:0},
+  {ic:'🔗',name:'RESTful / Webhook',desc:'自定义设备与第三方接入',stat:'运行中',pts:12}
+];
+const northIfs=[
+  {name:'RESTful API',desc:'对外提供实时数据 / 告警 / 历史查询',url:'/api/v1/*',stat:'启用',auth:'OAuth2 / Token'},
+  {name:'SNMP Trap 上报',desc:'向上位网管主动推送告警',url:' Trap → 10.0.0.9:162',stat:'启用',auth:'Community'},
+  {name:'MQTT 北向',desc:'推送遥测数据到物联网平台',url:'mqtt://iot.local:1883',stat:'启用',auth:'TLS 双向认证'},
+  {name:'Webhook 回调',desc:'告警状态变化回调第三方',url:'/hooks/alarm',stat:'停用',auth:'HMAC-SHA256'}
+];
+const thirdSystems=[
+  {name:'CMDB 资产系统',ic:'🗂',desc:'设备台账双向同步',stat:'已对接'},
+  {name:'工单 / ITSM',ic:'📋',desc:'告警自动转工单',stat:'已对接'},
+  {name:'短信 / 微信平台',ic:'💬',desc:'告警通知推送',stat:'已对接'},
+  {name:'视频监控平台',ic:'🎥',desc:'AI 识别事件联动',stat:'对接中'},
+  {name:'动环上级平台',ic:'☁',desc:'多机房集中监管',stat:'未对接'}
+];
+const weekDays=['周一 11/17','周二 11/18','周三 11/19','周四 11/20','周五 11/21','周六 11/22','周日 11/23'];
+const dutyRoster=[
+  [['早 · 张工'],['中 · 李工'],['夜 · 王工']],
+  [['早 · 张工'],['中 · 陈工'],['夜 · 王工']],
+  [['早 · 刘工'],['中 · 李工'],['夜 · 赵工']],
+  [['早 · 刘工'],['中 · 陈工'],['夜 · 赵工']],
+  [['早 · 张工'],['中 · 李工'],['夜 · 王工']],
+  [['早 · 刘工'],['夜 · 赵工']],
+  [['早 · 陈工'],['夜 · 王工']]
+];
+const patrolPlans=[
+  {name:'机房日常巡检',ic:'🗓',cycle:'每日 3 次',owner:'值班工程师',next:'今日 18:00',st:'待执行'},
+  {name:'配电室专项巡检',ic:'⚡',cycle:'每周一',owner:'李工',next:'下周一 09:00',st:'正常'},
+  {name:'UPS 电池检测',ic:'🔋',cycle:'每月',owner:'张工',next:'12/01',st:'正常'},
+  {name:'消防设施检查',ic:'🧯',cycle:'每季度',owner:'王工',next:'12/15',st:'正常'}
+];
+const patrolPoints=[
+  {ic:'🌡',name:'A/B 区机柜温湿度',loc:'24 个机柜',desc:'红外测温 + 传感器读数'},{ic:'⚡',name:'配电柜与 PDU',loc:'A/B 路配电室',desc:'三相电流 / 接线温度'},
+  {ic:'🔋',name:'UPS 与电池组',loc:'UPS 室',desc:'负载率 / 电池电压'},{ic:'❄',name:'精密空调',loc:'A/B 区',desc:'运行参数 / 排水'},
+  {ic:'💧',name:'漏水检测点',loc:'空调下方 / 地板下',desc:'感应绳状态'},{ic:'🧯',name:'消防主机',loc:'消防控制室',desc:'主机状态 / 探测器'},
+  {ic:'🚪',name:'门禁与通道',loc:'机房出入口',desc:'门禁状态 / 通道畅通'}
+];
+
+let alarms=[
+  {id:'a1',lv:'crit',title:'B区温度超过危险阈值',dev:'温湿度传感器 TH-B07',val:'34.2℃',time:'16:21:08',desc:'B07 机柜进风口温度持续 5 分钟高于 32℃，请立即检查空调与气流。',ack:false},
+  {id:'a2',lv:'major',title:'2号精密空调通讯中断',dev:'精密空调 AC-02',val:'离线',time:'16:18:33',desc:'AC-02 通讯超时，已持续 3 分钟，当前 A 区制冷由 AC-01/03 承担。',ack:false},
+  {id:'a3',lv:'major',title:'烟感探测器告警',dev:'烟感 SD-B走廊',val:'触发',time:'16:05:12',desc:'B 区走廊烟感触发，需现场核查是否为误报。',ack:false},
+  {id:'a4',lv:'minor',title:'电池组电压偏低',dev:'UPS-01 电池组',val:'418V',time:'14:32:40',desc:'电池组电压低于标称值，建议检查电池健康状态。',ack:true},
+  {id:'a5',lv:'info',title:'机房门禁开门超时',dev:'门禁 AC-D02',val:'开门 95s',time:'13:50:21',desc:'A 区侧门开门超时后自动关闭。',ack:true}
+];
+let racks=[];
+for(let i=0;i<24;i++){
+  const row=i<12?'A':'B', no=String(i%12+1).padStart(2,'0');
+  racks.push({id:row+no,name:row+'区-'+no+'柜',temp:23+Math.random()*5});
+}
+// 让 B07 处于告警
+racks[18].temp=34.2;
+
+const sensors=[
+  {id:'TH-A01',loc:'A区01柜',temp:24.1,hum:47,st:'ok'},
+  {id:'TH-A06',loc:'A区06柜',temp:25.3,hum:49,st:'ok'},
+  {id:'TH-A12',loc:'A区12柜',temp:26.0,hum:46,st:'ok'},
+  {id:'TH-B01',loc:'B区01柜',temp:24.8,hum:50,st:'ok'},
+  {id:'TH-B07',loc:'B区07柜',temp:34.2,hum:44,st:'bad'},
+  {id:'TH-B12',loc:'B区12柜',temp:25.6,hum:48,st:'ok'},
+  {id:'TH-走廊',loc:'A区走廊',temp:23.2,hum:52,st:'ok'},
+  {id:'TH-配电',loc:'配电室',temp:22.8,hum:45,st:'ok'}
+];
+const envPts=[
+  {id:'LD-A01',type:'漏水',loc:'A区空调旁',val:'正常',st:'ok'},
+  {id:'LD-B01',type:'漏水',loc:'B区空调旁',val:'正常',st:'ok'},
+  {id:'LD-PDU',type:'漏水',loc:'配电室地面',val:'正常',st:'ok'},
+  {id:'SD-B走廊',type:'烟感',loc:'B区走廊',val:'告警',st:'bad'},
+  {id:'SD-A区',type:'烟感',loc:'A区天花',val:'正常',st:'ok'},
+  {id:'DUST-A',type:'粉尘',loc:'A区',val:'0.3mg/m³',st:'ok'},
+  {id:'DP-A',type:'压差',loc:'A区→走廊',val:'12Pa',st:'ok'}
+];
+const circuits=[['照明',12,'#22d3ee'],['IT-A区',38,'#3b82f6'],['IT-B区',34,'#a78bfa'],['空调',58,'#f59e0b'],['UPS旁路',8,'#22c55e']];
+const devices=[
+  ['UPS-01','UPS','供配电','在线','192.168.10.11','2024-03-15'],
+  ['UPS-02','UPS','供配电','在线','192.168.10.12','2024-03-15'],
+  ['PDU-A01','配电柜','供配电','在线','192.168.10.21','2024-03-20'],
+  ['AC-01','精密空调','制冷','在线','192.168.10.31','2023-11-02'],
+  ['AC-02','精密空调','制冷','warn','192.168.10.32','2023-11-02'],
+  ['AC-03','精密空调','制冷','在线','192.168.10.33','2023-11-02'],
+  ['TH-B07','温湿度计','环境','bad','RS485-COM3','2025-01-08'],
+  ['SD-B走廊','烟感','消防','bad','192.168.10.51','2024-06-18'],
+  ['AC-D02','门禁','安防','在线','192.168.10.61','2024-09-01'],
+  ['CAM-01','摄像头','安防','在线','192.168.10.71','2024-09-01']
+];
+
+/* ================= 工具 ================= */
+const $=s=>document.querySelector(s), $$=s=>Array.from(document.querySelectorAll(s));
+function toast(m){const t=$('#toast');t.textContent=m;t.classList.add('show');clearTimeout(t._t);t._t=setTimeout(()=>t.classList.remove('show'),1900)}
+function closeMask(id){$('#'+id).classList.remove('show')}
+function tempColor(t){return t>32?'#ef4444':t>30?'#f97316':t>27?'#eab308':'#22c55e'}
+function activeAlarms(){return alarms.filter(a=>!a.ack)}
+function updateAlarmBadges(){
+  const n=activeAlarms().length;$('#bellDot').textContent=n;$('#navAlarmCnt').textContent=n;$('#kpiAlarm').textContent=n;
+  $('#kpiCrit').textContent=activeAlarms().filter(a=>a.lv==='crit').length;
+  $('#navAlarmCnt').style.display=n?'':'none';$('#bellDot').style.display=n?'':'none';
+}
+function clock(){
+  const d=new Date();const p=x=>String(x).padStart(2,'0');
+  $('#clkTime').textContent=p(d.getHours())+':'+p(d.getMinutes())+':'+p(d.getSeconds());
+  $('#clkDate').textContent=d.getFullYear()+'-'+p(d.getMonth()+1)+'-'+p(d.getDate())+' 星期'+'日一二三四五六'[d.getDay()];
+}
+setInterval(clock,1000);clock();
+
+/* ================= 导航 ================= */
+$('#nav').addEventListener('click',e=>{const a=e.target.closest('a[data-p]');if(a)go(a.dataset.p)});
+document.addEventListener('click',e=>{const g=e.target.closest('[data-goto]');if(g)go(g.dataset.goto)});
+function go(p){
+  state.page=p;
+  $$('.nav a').forEach(a=>a.classList.toggle('active',a.dataset.p===p));
+  $$('.page').forEach(s=>s.classList.remove('show'));
+  $('#p-'+p).classList.add('show');
+  $('#main').scrollTop=0;
+  if(p==='history')setTimeout(drawChart,50);
+  if(p==='alarms')renderAlarms();
+  if(p==='energy')setTimeout(()=>{drawPueChart();drawDonut()},50);
+  if(p==='mobile')renderPhone();
+  if(p==='predict')setTimeout(drawPredChart,50);
+}
+$('#bell').onclick=()=>go('alarms');
+
+/* ================= 总览 ================= */
+function renderRacks(){
+  $('#rackGrid').innerHTML=racks.map((r,i)=>{
+    const c=tempColor(r.temp);
+    const aisle=(i===12)?'<div class="aisle">— — — 冷 通道 — — —</div>':'';
+    return aisle+`<div class="rack ${state.selectedRack===r.id?'sel':''}" data-rack="${r.id}" style="background:${c}">
+      <span>${r.id}</span><small>${r.temp.toFixed(1)}℃</small></div>`;
+  }).join('');
+}
+$('#rackGrid').addEventListener('click',e=>{
+  const el=e.target.closest('[data-rack]');if(!el)return;
+  const r=racks.find(x=>x.id===el.dataset.rack);state.selectedRack=r.id;renderRacks();
+  $('#rackTitle').textContent=r.name+' · 实时状态';
+  const c=tempColor(r.temp);
+  $('#rackBody').innerHTML=`<div style="display:flex;gap:20px;align-items:center;margin-bottom:16px">
+    <div style="width:76px;height:76px;border-radius:12px;background:${c};display:grid;place-items:center;color:#06121f;font-weight:700;font-size:20px">${r.temp.toFixed(1)}<span style="font-size:11px">℃</span></div>
+    <div><div style="color:var(--muted);font-size:12px">进风口温度</div><div style="font-size:15px;font-weight:600;margin:4px 0">${r.temp>32?'⚠ 危险 · 超过 32℃':r.temp>27?'偏高':'正常'}</div>
+    <div style="color:var(--dim);font-size:11px">湿度 47%RH · 更新时间 刚刚</div></div></div>
+    <table><tr><th>监测项</th><th>数值</th><th>阈值</th></tr>
+    <tr><td class="name">进风口温度</td><td>${r.temp.toFixed(1)}℃</td><td>18-27℃</td></tr>
+    <tr><td class="name">出风口温度</td><td>${(r.temp+6.2).toFixed(1)}℃</td><td>&lt;38℃</td></tr>
+    <tr><td class="name">湿度</td><td>47%RH</td><td>40-60%</td></tr>
+    <tr><td class="name">U位使用率</td><td>78%</td><td>—</td></tr></table>
+    <div class="note" style="margin-top:14px">${r.temp>32?'该机柜温度危险，建议检查空调出风与盲板封堵，必要时临时降载。':'温度处于正常范围。'}</div>`;
+  $('#rackMask').classList.add('show');
+});
+function li(dot,txt,sub,val,unit){return `<div class="li"><i class="dotc" style="background:${dot}"></i><div class="t"><b>${txt}</b><small>${sub}</small></div><div class="v"><b>${val}</b> <small>${unit||''}</small></div></div>`}
+function renderOverviewCards(){
+  const av=activeAlarms();
+  $('#ovAlarms').innerHTML=av.length?av.slice(0,4).map(a=>`<div class="alarm ${a.lv}" style="margin-bottom:8px">
+    <span class="lv">${LV[a.lv].n}</span><div class="ai"><b>${a.title}</b><small>${a.dev}</small><div class="meta">${a.time} · ${a.val}</div></div></div>`).join(''):'<div class="empty" style="text-align:center;color:var(--dim);padding:30px">✓ 当前无活动告警</div>';
+  $('#ovEnv').innerHTML=li('var(--cyan)','平均温度','24℃ 设定','24.3','℃')+li('var(--blue)','相对湿度','40-60%','48','%RH')+li('var(--red)','烟感','1 处告警','触发','')+li('var(--green)','漏水','12 测点','正常','');
+  $('#ovPower').innerHTML=li('var(--green)','市电 A 相','380V/50Hz','380','V')+li('var(--cyan)','UPS 负载率','容量 500kVA','62','%')+li('var(--blue)','电池电压','后备 18min','432','V')+li('var(--purple)','今日用电','累计','6,240','kWh');
+  $('#ovHvac').innerHTML=li('var(--green)','AC-01 精密空调','制冷模式','22.0','℃')+li('var(--red)','AC-02 精密空调','通讯中断','离线','')+li('var(--green)','AC-03 精密空调','制冷模式','22.5','℃')+li('var(--cyan)','冷冻水供/回','7 / 12','7.0','℃');
+}
+
+/* ================= 供配电 ================= */
+function renderPower(){
+  $('#upsList').innerHTML=[
+    ['UPS-01','主机 · 在线','62','#22d3ee','310 kVA'],
+    ['UPS-02','备机 · 在线','38','#3b82f6','190 kVA']
+  ].map(x=>`<div class="dev" style="margin-bottom:10px"><div class="dh"><span class="di">🔌</span><b>${x[0]}</b><span class="st ok">${x[1]}</span></div>
+    <div style="display:flex;justify-content:space-between;font-size:11px;color:var(--muted)"><span>负载率</span><b style="color:${x[3]}">${x[2]}%</b></div>
+    <div class="bar"><i style="width:${x[2]}%;background:${x[3]}"></i></div>
+    <div class="kv" style="margin-top:8px"><span>当前负载</span><b>${x[4]}</b></div></div>`).join('');
+  $('#pduList').innerHTML=[
+    ['电池组 BAT-01','432V','正常','ok'],['电池组 BAT-02','430V','正常','ok'],
+    ['PDU-A01','三相 380V','正常','ok'],['PDU-B01','三相 380V','正常','ok'],['PDU-B02','三相 380V','告警','warn']
+  ].map(x=>`<div class="li"><i class="dotc" style="background:${x[3]==='ok'?'var(--green)':'var(--amber)'}"></i><div class="t"><b>${x[0]}</b><small>${x[2]}</small></div><div class="v"><b style="font-size:13px">${x[1]}</b></div></div>`).join('');
+  $('#circuitBars').innerHTML=circuits.map(c=>`<div style="margin-bottom:13px;display:flex;align-items:center;gap:12px">
+    <span style="width:70px;color:var(--muted)">${c[0]}</span>
+    <div class="bar" style="flex:1;margin:0;height:10px"><i style="width:${c[1]}%;background:${c[2]}"></i></div>
+    <b style="width:44px;text-align:right;color:${c[2]}">${c[1]}%</b></div>`).join('');
+}
+
+/* ================= 环境 ================= */
+function renderEnv(){
+  $('#sensorList').innerHTML=sensors.map(s=>`<div class="li"><i class="dotc" style="background:${s.st==='ok'?'var(--green)':'var(--red)'}"></i>
+    <div class="t"><b>${s.id}</b><small>${s.loc}</small></div>
+    <div class="v"><b style="color:${s.st==='bad'?'var(--red)':''}">${s.temp.toFixed(1)}℃</b><small>${s.hum}%RH</small></div></div>`).join('');
+  $('#envPoints').innerHTML=envPts.map(p=>`<div class="li"><i class="dotc" style="background:${p.st==='ok'?'var(--green)':'var(--red)'}"></i>
+    <div class="t"><b>${p.id} · ${p.type}</b><small>${p.loc}</small></div>
+    <div class="v"><b style="font-size:13px;color:${p.st==='bad'?'var(--red)':''}">${p.val}</b></div></div>`).join('');
+}
+
+/* ================= 空调 ================= */
+function renderHvac(){
+  $('#hvacKpi').innerHTML=`
+    <div class="kpi c-cyan"><div class="lab">运行空调</div><div class="val">2<span class="unit">/ 3</span></div><div class="foot">1 台通讯中断</div></div>
+    <div class="kpi c-blue"><div class="lab">送风温度</div><div class="val">22.0<span class="unit">℃</span></div><div class="foot">设定 22℃</div></div>
+    <div class="kpi c-green"><div class="lab">冷冻水供/回</div><div class="val" style="font-size:22px">7 / 12<span class="unit">℃</span></div><div class="foot">温差 5℃ · 正常</div></div>
+    <div class="kpi c-purple"><div class="lab">风机转速</div><div class="val">68<span class="unit">%</span></div><div class="foot">自动调节</div></div>`;
+  const acs=[
+    {n:'AC-01 精密空调',st:'ok',stt:'运行中',t:'22.0',hum:'48',f:'65',mode:'制冷'},
+    {n:'AC-02 精密空调',st:'bad',stt:'通讯中断',t:'--',hum:'--',f:'--',mode:'--'},
+    {n:'AC-03 精密空调',st:'ok',stt:'运行中',t:'22.5',hum:'49',f:'71',mode:'制冷'}
+  ];
+  $('#hvacCards').innerHTML=acs.map(a=>`<div class="dev"><div class="dh"><span class="di">❄</span><b>${a.n}</b><span class="st ${a.st}">${a.stt}</span></div>
+    <div class="grid g3" style="gap:8px">
+      <div><div style="color:var(--dim);font-size:11px">送风温度</div><div style="font-size:18px;font-weight:700;color:var(--cyan)">${a.t}${a.t!=='--'?'℃':''}</div></div>
+      <div><div style="color:var(--dim);font-size:11px">湿度</div><div style="font-size:18px;font-weight:700;color:var(--blue)">${a.hum}${a.hum!=='--'?'%':''}</div></div>
+      <div><div style="color:var(--dim);font-size:11px">风机转速</div><div style="font-size:18px;font-weight:700;color:var(--purple)">${a.f}${a.f!=='--'?'%':''}</div></div>
+    </div><div class="kv" style="margin-top:10px"><span>运行模式</span><b>${a.mode}</b></div></div>`).join('');
+}
+
+/* ================= 安防 ================= */
+function renderSecurity(){
+  $('#doors').innerHTML=[
+    ['AC-D01','A区主门','关闭','ok'],['AC-D02','A区侧门','关闭','ok'],
+    ['AC-D03','B区主门','开启','warn'],['AC-D04','配电室门','关闭','ok']
+  ].map(d=>`<div class="li"><i class="dotc" style="background:${d[3]==='ok'?'var(--green)':'var(--amber)'}"></i><div class="t"><b>${d[0]}</b><small>${d[1]}</small></div><div class="v" style="color:${d[3]==='ok'?'var(--green)':'var(--amber)'}">${d[2]}</div></div>`).join('');
+  $('#firePanel').innerHTML=`
+    <div class="li"><i class="dotc" style="background:var(--green)"></i><div class="t"><b>消防主机</b><small>正常运行 · 自动状态</small></div><div class="v" style="color:var(--green)">正常</div></div>
+    <div class="li"><i class="dotc" style="background:var(--red)"></i><div class="t"><b>烟感 SD-B走廊</b><small>B区走廊 · 告警中</small></div><div class="v" style="color:var(--red)">告警</div></div>
+    <div class="li"><i class="dotc" style="background:var(--green)"></i><div class="t"><b>温感 TD-A区</b><small>A区天花</small></div><div class="v" style="color:var(--green)">正常</div></div>
+    <div class="li"><i class="dotc" style="background:var(--green)"></i><div class="t"><b>气体灭火</b><small>A/B区 · 待机</small></div><div class="v" style="color:var(--green)">待机</div></div>`;
+  $('#cams').innerHTML=['CAM-01 A区主通道','CAM-02 B区主通道','CAM-03 配电室','CAM-04 机房入口'].map(c=>`<div class="cam"><span class="rec"><i></i>REC</span><span style="font-size:30px;opacity:.25">📷</span><span class="cname">${c}</span></div>`).join('');
+}
+
+/* ================= 告警中心 ================= */
+function renderAlarms(){
+  const devSel=$('#alarmDev');
+  if(devSel.options.length<=1){[...new Set(alarms.map(a=>a.dev))].forEach(d=>{const o=document.createElement('option');o.value=d;o.textContent=d;devSel.appendChild(o)})}
+  const dev=devSel.value,f=state.alarmFilter;
+  let list=alarms.filter(a=>{
+    if(f==='active'&&a.ack)return false;
+    if(['crit','major','minor'].includes(f)&&a.lv!==f)return false;
+    if(dev&&a.dev!==dev)return false;
+    return true;
+  });
+  const order={crit:0,major:1,minor:2,info:3};
+  list.sort((a,b)=>(a.ack-b.ack)||(order[a.lv]-order[b.lv]));
+  $('#alarmStat').textContent=`共 ${alarms.length} 条 · 未确认 ${activeAlarms().length} 条`;
+  $('#alarmList').innerHTML=list.length?list.map(a=>`<div class="alarm ${a.lv}">
+    <span class="lv">${LV[a.lv].n}</span>
+    <div class="ai"><b>${a.title}</b><small>${a.desc}</small><div class="meta">${a.dev} · ${a.val} · ${a.time}</div></div>
+    <div class="act">${a.ack?'<span class="ack">✓ 已确认</span>':`<button class="btn sm" onclick="openAlarm('${a.id}')">处理</button><button class="btn sm ok" onclick="quickAck('${a.id}')">确认</button>`}</div>
+  </div>`).join(''):'<div class="card"><div class="cb" style="text-align:center;color:var(--dim);padding:40px">✓ 当前筛选条件下无告警</div></div>';
+}
+$('#alarmFilter').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;state.alarmFilter=b.dataset.f;
+  $$('#alarmFilter button').forEach(x=>x.classList.toggle('active',x===b));renderAlarms()});
+$('#alarmDev').addEventListener('change',renderAlarms);
+window.quickAck=function(id){const a=alarms.find(x=>x.id===id);a.ack=true;renderAlarms();updateAlarmBadges();renderOverviewCards();toast('告警已确认')};
+window.openAlarm=function(id){
+  const a=alarms.find(x=>x.id===id);
+  $('#alarmBody').innerHTML=`<div class="alarm ${a.lv}" style="margin:0 0 14px"><span class="lv">${LV[a.lv].n}</span><div class="ai"><b>${a.title}</b><small>${a.desc}</small><div class="meta">${a.dev} · ${a.val} · ${a.time}</div></div></div>
+    <div class="fld" style="margin-bottom:12px"><label style="color:var(--muted);font-size:12px">处理意见</label><textarea id="alarmNote" style="width:100%;min-height:70px;background:var(--bg2);color:var(--txt);border:1px solid var(--line);border-radius:8px;padding:9px;resize:vertical" placeholder="填写处理意见（可选）"></textarea></div>
+    <div class="note">确认后将标记为已处理，并从活动告警中移除。派单功能在正式版本中对接工单系统。</div>`;
+  $('#btnConfirmAlarm').onclick=()=>{a.ack=true;closeMask('alarmMask');renderAlarms();updateAlarmBadges();renderOverviewCards();toast('告警已确认并归档')};
+  $('#alarmMask').classList.add('show');
+};
+
+/* ================= 历史曲线 ================= */
+const histData={};
+function genHist(point,range){
+  const cfg={temp:{base:24,amp:2,hi:30,lo:18},hum:{base:48,amp:5,hi:60,lo:40},load:{base:62,amp:8,hi:85,lo:0},pue:{base:1.42,amp:.08,hi:1.5,lo:1},power:{base:286,amp:30,hi:360,lo:0}};
+  const c=cfg[point]||cfg.temp;
+  const n=range==='1h'?60:range==='6h'?72:range==='24h'?96:84;
+  const arr=[];for(let i=0;i<n;i++){
+    const wave=Math.sin(i/n*Math.PI*4)*c.amp*.5+Math.sin(i/n*Math.PI*13)*c.amp*.2+(Math.random()-.5)*c.amp*.4;
+    arr.push(c.base+wave);
+  }
+  if(point==='temp')arr[Math.floor(n*.7)]=34.2;
+  return {data:arr,hi:c.hi,lo:c.lo,base:c.base};
+}
+function drawChart(){
+  const cv=$('#chart');if(!cv||state.page!=='history')return;
+  const dpr=window.devicePixelRatio||1,rect=cv.getBoundingClientRect();
+  cv.width=rect.width*dpr;cv.height=rect.height*dpr;
+  const ctx=cv.getContext('2d');ctx.scale(dpr,dpr);
+  const W=rect.width,H=rect.height,pad={l:46,r:14,t:14,b:26};
+  const h=genHist(state.histPoint,state.histRange),arr=h.data;
+  const n=arr.length,min=Math.min(...arr,h.lo)-2,max=Math.max(...arr,h.hi)+2;
+  const X=i=>pad.l+i/(n-1)*(W-pad.l-pad.r);
+  const Y=v=>pad.t+(max-v)/(max-min)*(H-pad.t-pad.b);
+  ctx.clearRect(0,0,W,H);
+  // 网格
+  ctx.strokeStyle='#22324f';ctx.lineWidth=1;ctx.font='10px Consolas';ctx.fillStyle='#5b7096';
+  for(let i=0;i<=4;i++){const y=pad.t+i/4*(H-pad.t-pad.b);ctx.beginPath();ctx.moveTo(pad.l,y);ctx.lineTo(W-pad.r,y);ctx.stroke();
+    const v=max-i/4*(max-min);ctx.fillText(v.toFixed(state.histPoint==='pue'?2:0),6,y+3)}
+  // 阈值线
+  const line=(v,color,dash)=>{ctx.save();ctx.setLineDash(dash);ctx.strokeStyle=color;ctx.beginPath();ctx.moveTo(pad.l,Y(v));ctx.lineTo(W-pad.r,Y(v));ctx.stroke();ctx.restore()};
+  line(h.hi,'#eab308',[5,4]);line(h.lo,'#3b82f6',[5,4]);
+  // 曲线
+  const grad=ctx.createLinearGradient(0,pad.t,0,H-pad.b);grad.addColorStop(0,'rgba(34,211,238,.35)');grad.addColorStop(1,'rgba(34,211,238,0)');
+  ctx.beginPath();arr.forEach((v,i)=>i?ctx.lineTo(X(i),Y(v)):ctx.moveTo(X(i),Y(v)));
+  ctx.lineTo(X(n-1),H-pad.b);ctx.lineTo(X(0),H-pad.b);ctx.closePath();ctx.fillStyle=grad;ctx.fill();
+  ctx.beginPath();arr.forEach((v,i)=>i?ctx.lineTo(X(i),Y(v)):ctx.moveTo(X(i),Y(v)));
+  ctx.strokeStyle='#22d3ee';ctx.lineWidth=2;ctx.lineJoin='round';ctx.stroke();
+  // 告警点
+  arr.forEach((v,i)=>{if(v>h.hi){ctx.beginPath();ctx.arc(X(i),Y(v),4,0,7);ctx.fillStyle='#ef4444';ctx.fill();
+    ctx.strokeStyle='#fff';ctx.lineWidth=1;ctx.stroke()}});
+  // X 轴标签
+  const labels=state.histRange==='24h'?['00:00','06:00','12:00','18:00','24:00']:state.histRange==='7d'?['周一','周二','周三','周四','周五','周六','周日']:['-60min','-45min','-30min','-15min','现在'];
+  ctx.fillStyle='#5b7096';ctx.font='10px Consolas';
+  labels.forEach((l,i)=>{const x=pad.l+i/(labels.length-1)*(W-pad.l-pad.r);ctx.fillText(l,x-14,H-7)});
+  const names={temp:'A01机柜温度',hum:'A区相对湿度',load:'UPS负载率',pue:'PUE',power:'总有功功率'};
+  $('#histTitle').textContent=names[state.histPoint];
+  const unit={temp:'℃',hum:'%RH',load:'%',pue:'',power:'kW'}[state.histPoint];
+  $('#histMeta').textContent=`${arr.length} 个采样点 · 均值 ${(arr.reduce((a,b)=>a+b,0)/n).toFixed(state.histPoint==='pue'?2:1)}${unit} · 最大值 ${Math.max(...arr).toFixed(1)}${unit}`;
+}
+$('#histPoint').addEventListener('change',e=>{state.histPoint=e.target.value;drawChart()});
+$('#histRange').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;state.histRange=b.dataset.r;
+  $$('#histRange button').forEach(x=>x.classList.toggle('active',x===b));drawChart()});
+$('#btnRefreshChart').onclick=()=>{drawChart();toast('曲线已刷新')};
+window.addEventListener('resize',()=>{if(state.page==='history')drawChart()});
+
+/* ================= 设备管理 ================= */
+function renderDevices(){
+  $('#devStat').textContent=`共 ${devices.length} 台 · 在线 ${devices.filter(d=>d[3]==='在线').length} 台`;
+  const stTxt={ok:'在线',warn:'告警',bad:'故障'};
+  $('#devTable').innerHTML='<tr><th class="name">设备名称</th><th class="name">类型</th><th class="name">分类</th><th class="name">状态</th><th>地址</th><th>投运日期</th></tr>'+
+    devices.map(d=>{const code=d[3]==='在线'?'ok':d[3];return `<tr><td class="name"><b>${d[0]}</b></td><td class="name">${d[1]}</td><td class="name">${d[2]}</td><td><span class="st ${code}">${stTxt[code]}</span></td><td>${d[4]}</td><td>${d[5]}</td></tr>`}).join('');
+}
+
+/* ================= 模拟实时刷新 ================= */
+function tick(){
+  // 机柜温度小幅波动
+  racks.forEach(r=>{if(r.id==='B07'){r.temp=34+Math.random()*.5}else{r.temp+=(Math.random()-.5)*.35;r.temp=Math.max(21,Math.min(29,r.temp))}});
+  sensors.forEach(s=>{if(s.id!=='TH-B07'){s.temp+=(Math.random()-.5)*.2;s.hum+=Math.round((Math.random()-.5))}});
+  const j=(id,v)=>{const el=$(id);if(el)el.textContent=v};
+  j('#kpiPue',(1.4+Math.random()*.05).toFixed(2));
+  j('#kpiLoad',Math.round(282+Math.random()*10));
+  j('#pwMains',Math.round(378+Math.random()*4));
+  j('#pwUpsLoad',Math.round(60+Math.random()*5));
+  j('#pwBat',Math.round(430+Math.random()*4));
+  j('#envTemp',(24+Math.random()*.6).toFixed(1));
+  j('#envHum',Math.round(46+Math.random()*4));
+  // 按当前页局部刷新
+  if(state.page==='overview'){renderRacks();renderOverviewCards()}
+  else if(state.page==='env')renderEnv();
+  else if(state.page==='power')renderPower();
+}
+setInterval(tick,3000);
+
+/* ================= 告警策略 ================= */
+function renderRules(){
+  const lvName={crit:'严重',major:'重要',minor:'一般',info:'提示'};
+  $('#ruleTable').innerHTML='<tr><th>监测点位</th><th>条件</th><th>阈值</th><th>告警级别</th><th>通知渠道</th><th>状态</th><th>操作</th></tr>'+
+    thresholds.map(r=>`<tr class="rule-row"><td class="name"><b>${r.point}</b></td><td>${r.op}</td><td>${r.val}</td>
+      <td><span class="badge ${r.lv==='crit'?'deny':r.lv==='major'?'reject':'minor'}" style="font-size:10px">${lvName[r.lv]}</span></td>
+      <td style="font-size:11px">${r.channel}</td>
+      <td><span class="st ${r.enabled?'ok':'off'}">${r.enabled?'启用':'停用'}</span></td>
+      <td><button class="btn sm" onclick="toggleRule('${r.id}')">${r.enabled?'停用':'启用'}</button>
+          <button class="btn sm danger-ghost" onclick="delRule('${r.id}')">✕</button></td></tr>`).join('');
+}
+window.toggleRule=function(id){const r=thresholds.find(x=>x.id===id);r.enabled=!r.enabled;renderRules();toast('规则已'+(r.enabled?'启用':'停用'))};
+window.delRule=function(id){thresholds=thresholds.filter(x=>x.id!==id);renderRules();toast('规则已删除')};
+$('#btnAddRule').onclick=function(){
+  const pt=prompt('监测点位名称：','新点位');if(!pt)return;
+  thresholds.push({id:'t'+Date.now(),point:pt,op:'>',val:'30',lv:'minor',channel:'微信',enabled:true});
+  renderRules();toast('规则已新增');
+};
+function renderChannels(){
+  $('#channels').innerHTML=channels.map(c=>`<div class="dev"><div class="dh"><span class="di">${c.ic}</span><b>${c.name}</b>
+    <span class="sw ${c.on?'on':''}" onclick="toggleChannel('${c.id}')" style="margin-left:auto"><i></i></span></div>
+    <div class="kv"><span>接收对象</span><b style="font-size:11px">${c.desc}</b></div>
+    <div class="kv"><span>状态</span><b style="color:${c.on?'var(--green)':'var(--dim)'}">${c.on?'已启用':'未启用'}</b></div></div>`).join('');
+}
+window.toggleChannel=function(id){const c=channels.find(x=>x.id===id);c.on=!c.on;renderChannels();toast(c.name+(c.on?'已启用':'已停用'))};
+
+/* ================= 工单 ================= */
+function renderTickets(){
+  const pf=state.ticketFilter;
+  let list=tickets.filter(t=>pf==='all'||t.status===pf);
+  $('#ticketStat').textContent=`共 ${tickets.length} 单 · 待处理 ${tickets.filter(t=>t.status==='todo').length} · 处理中 ${tickets.filter(t=>t.status==='doing').length}`;
+  const names={todo:'待处理',doing:'处理中',done:'已完成'};
+  $('#ticketList').innerHTML=list.length?list.map(t=>`<div class="ticket">
+    <div class="th"><span class="tid">${t.id}</span><b>${t.title}</b><span class="pill ${t.status}" style="margin-left:auto">${names[t.status]}</span></div>
+    <div class="body">来源：${t.from} · 负责人：${t.owner} · 创建：${t.time}<br>预案：${t.sop}</div>
+    <div class="body" style="color:var(--dim);margin-top:5px">${t.log.map(l=>'· '+l).join('<br>')}</div>
+    <div class="foot">${t.status!=='done'?`<button class="btn sm" onclick="advanceTicket('${t.id}')">${t.status==='todo'?'开始处理':'标记完成'}</button>`:'<span style="color:var(--green);font-size:11px">✓ 已归档</span>'}
+      <button class="btn sm" onclick="viewSop('${t.sop}')">查看 SOP</button></div></div>`).join(''):'<div class="card"><div class="cb" style="text-align:center;color:var(--dim);padding:30px">无工单</div></div>';
+  const open=tickets.filter(t=>t.status!=='done').length;$('#navTicketCnt').textContent=open;$('#navTicketCnt').style.display=open?'':'none';
+}
+$('#ticketFilter').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;state.ticketFilter=b.dataset.f;
+  $$('#ticketFilter button').forEach(x=>x.classList.toggle('active',x===b));renderTickets()});
+window.advanceTicket=function(id){const t=tickets.find(x=>x.id===id);
+  if(t.status==='todo'){t.status='doing';t.log.push(new Date().toTimeString().slice(0,5)+' 开始处理')}
+  else {t.status='done';t.log.push(new Date().toTimeString().slice(0,5)+' 处理完成并归档')}
+  renderTickets();toast('工单状态已更新')};
+window.viewSop=function(name){const s=sops.find(x=>x[0]===name);toast(s?name+'：'+s[1].slice(0,30)+'…':'暂无预案')};
+function renderSops(){
+  $('#sopList').innerHTML=sops.map(s=>`<div class="li" style="align-items:flex-start"><i class="dotc" style="background:var(--cyan);margin-top:5px"></i>
+    <div class="t"><b>${s[0]}</b><small style="white-space:normal;line-height:1.6">${s[1]}</small></div></div>`).join('');
+}
+
+/* ================= 能效分析 ================= */
+function drawPueChart(){
+  const cv=$('#pueChart');if(!cv)return;
+  const dpr=window.devicePixelRatio||1,rect=cv.getBoundingClientRect();
+  cv.width=rect.width*dpr;cv.height=rect.height*dpr;
+  const ctx=cv.getContext('2d');ctx.scale(dpr,dpr);
+  const W=rect.width,H=rect.height,pad={l:38,r:12,t:12,b:24};
+  const vals=[1.55,1.53,1.51,1.49,1.46,1.45,1.42,1.44,1.41,1.40,1.39,1.42];
+  const months=['12','1','2','3','4','5','6','7','8','9','10','11'];
+  const min=1.3,max=1.6;
+  const X=i=>pad.l+i/(vals.length-1)*(W-pad.l-pad.r),Y=v=>pad.t+(max-v)/(max-min)*(H-pad.t-pad.b);
+  ctx.strokeStyle='#22324f';ctx.lineWidth=1;ctx.font='10px Consolas';ctx.fillStyle='#5b7096';
+  for(let i=0;i<=3;i++){const y=pad.t+i/3*(H-pad.t-pad.b);ctx.beginPath();ctx.moveTo(pad.l,y);ctx.lineTo(W-pad.r,y);ctx.stroke();ctx.fillText((max-i/3*(max-min)).toFixed(2),4,y+3)}
+  ctx.save();ctx.setLineDash([5,4]);ctx.strokeStyle='#eab308';ctx.beginPath();ctx.moveTo(pad.l,Y(1.5));ctx.lineTo(W-pad.r,Y(1.5));ctx.stroke();ctx.restore();
+  ctx.fillStyle='#5b7096';months.forEach((m,i)=>{if(i%2===0)ctx.fillText(m+'月',X(i)-10,H-6)});
+  ctx.beginPath();vals.forEach((v,i)=>i?ctx.lineTo(X(i),Y(v)):ctx.moveTo(X(i),Y(v)));
+  ctx.strokeStyle='#22d3ee';ctx.lineWidth=2;ctx.stroke();
+  vals.forEach((v,i)=>{ctx.beginPath();ctx.arc(X(i),Y(v),2.5,0,7);ctx.fillStyle=i===11?'#22c55e':'#22d3ee';ctx.fill()});
+}
+function drawDonut(){
+  const cv=$('#donutChart');if(!cv)return;
+  const ctx=cv.getContext('2d');ctx.clearRect(0,0,190,190);
+  const parts=[['IT 设备',43.7,'#22d3ee'],['制冷',34.1,'#3b82f6'],['供配电损耗',13.2,'#a78bfa'],['照明及其他',8.9,'#f59e0b']];
+  let a=-Math.PI/2;
+  parts.forEach(p=>{
+    const sweep=p[1]/100*Math.PI*2;
+    ctx.beginPath();ctx.arc(95,95,70,a,a+sweep);ctx.lineWidth=26;ctx.strokeStyle=p[2];ctx.stroke();
+    a+=sweep;
+  });
+  ctx.fillStyle='#e2e8f0';ctx.textAlign='center';ctx.font='bold 17px Consolas';ctx.fillText('1.42',95,92);
+  ctx.font='10px Consolas';ctx.fillStyle='#8ba0c0';ctx.fillText('本月 PUE',95,110);
+  $('#donutLegend').innerHTML=parts.map(p=>`<div class="kv"><span><i style="display:inline-block;width:9px;height:9px;border-radius:2px;background:${p[2]};margin-right:6px"></i>${p[0]}</span><b>${p[1]}%</b></div>`).join('');
+}
+function renderReport(){
+  $('#reportTable').innerHTML='<tr><th>月份</th><th>总用电(kWh)</th><th>IT(kWh)</th><th>制冷(kWh)</th><th>配电损耗</th><th>其他</th><th>PUE</th></tr>'+
+    energyRows.map(r=>'<tr>'+r.map((v,i)=>`<td${i===0?' class="name"':''}>${v}</td>`).join('')+'</tr>').join('');
+}
+$('#btnExportReport').onclick=function(){
+  const csv='月份,总用电,IT,制冷,配电损耗,其他,PUE\n'+energyRows.map(r=>r.join(',')).join('\n');
+  const blob=new Blob(['\ufeff'+csv],{type:'text/csv;charset=utf-8'}),url=URL.createObjectURL(blob),a=document.createElement('a');
+  a.href=url;a.download='月度能耗报表.csv';document.body.appendChild(a);a.click();document.body.removeChild(a);URL.revokeObjectURL(url);
+  toast('报表已导出');
+};
+
+/* ================= 机房 3D ================= */
+function renderFloor3d(){
+  const floor=$('#floor3d');if(!floor)return;
+  let h='';
+  // 冷通道（两条竖向带）
+  h+='<div class="cold" style="left:118px;top:20px;width:34px;height:290px"></div>';
+  h+='<div class="cold" style="left:330px;top:20px;width:34px;height:290px"></div>';
+  // 机柜：4 列 × 6 行
+  const cols=[36,164,376,504],rows=6;
+  cols.forEach((x,ci)=>{
+    for(let ri=0;ri<rows;ri++){
+      const y=24+ri*50;
+      const rid=(ci<2?'A':'B')+String(ri+1).padStart(2,'0');
+      const r=racks.find(v=>v.id===rid);
+      const temp=r?r.temp:23+Math.random()*3;
+      const c=tempColor(temp);
+      h+=`<div class="r3" data-r3="${rid}" style="left:${x}px;top:${y}px;--c:${c}">
+        <div class="face"></div><div class="face front"></div><div class="face side"></div><div class="face top"></div>
+        <span class="lbl">${rid}</span></div>`;
+    }
+  });
+  floor.innerHTML=h;
+}
+$('#floor3d').addEventListener('click',e=>{
+  const el=e.target.closest('[data-r3]');if(!el)return;
+  const id=el.dataset.r3,r=racks.find(x=>x.id===id);if(!r)return;
+  state.selectedRack=r.id;
+  $('#rackTitle').textContent=r.name+' · 3D 视图';
+  $('#rackBody').innerHTML=`<div class="kv"><span>进风温度</span><b style="color:${tempColor(r.temp)}">${r.temp.toFixed(1)}℃</b></div>
+    <div class="kv"><span>湿度</span><b>47%RH</b></div><div class="kv"><span>位置</span><b>${r.name}</b></div>
+    <div class="kv"><span>状态</span><b>${r.temp>32?'危险':r.temp>27?'偏高':'正常'}</b></div>`;
+  $('#rackMask').classList.add('show');
+});
+
+/* ================= 配电单线图 ================= */
+function renderSld(){
+  const el=$('#sld');if(!el)return;
+  const node=(title,sub,cls)=>`<div class="sld-node ${cls||'ok'}"><b>${title}</b><small>${sub}</small></div>`;
+  el.innerHTML=
+    node('市电进线','10kV · 380V/50Hz','ok')+
+    '<div class="sld-line"></div>'+
+    node('ATS 双电源切换','当前：市电主用','ok')+
+    '<div class="sld-line"></div>'+
+    '<div class="sld-row" style="max-width:420px">'+node('UPS-01','500kVA · 负载 62%','ok')+node('UPS-02','500kVA · 负载 38%','ok')+'</div>'+
+    '<div class="sld-line"></div><div class="sld-bus"></div>'+
+    '<div class="sld-row">'+node('PDU-A01','IT-A区','ok')+node('PDU-B01','IT-B区','ok')+node('PDU-B02','告警','warn')+node('空调配电','制冷','ok')+'</div>'+
+    '<div class="sld-line"></div><div class="sld-bus"></div>'+
+    '<div class="sld-row" style="max-width:560px">'+node('A 区机柜','12 柜','ok')+node('B 区机柜','12 柜','warn')+node('精密空调','3 台','ok')+'</div>';
+}
+
+/* ================= 机柜 U 位 ================= */
+function renderU(){
+  const sel=$('#uRackSel');if(!sel)return;
+  const id=sel.value,list=uDevices[id]||[];
+  $('#uRackTitle').textContent=id+' 机柜';
+  const occupied=new Set();
+  list.forEach(d=>{const [r]=d;const [a,b]=r.split('-').map(Number);for(let i=a;i>=b;i--)occupied.add(i)});
+  let h='';for(let u=42;u>=1;u--){
+    const dev=list.find(d=>{const [a,b]=d[0].split('-').map(Number);return u>=b&&u<=a});
+    h+=dev?`<div class="u-slot" data-dev="${dev[1]}" style="background:${u%2?'#22d3ee':'#3b82f6'}">${String(u).padStart(2,'0')} ${dev[1].slice(0,9)}</div>`
+          :`<div class="u-slot free"><span style="color:var(--dim)">${String(u).padStart(2,'0')}</span></div>`;
+  }
+  $('#uRack').innerHTML=h;
+  $('#uStat').textContent=`已用 ${occupied.size}U / 42U · 使用率 ${(occupied.size/42*100).toFixed(0)}% · ${list.length} 台设备`;
+  $('#uDevices').innerHTML='<table><tr><th class="name">设备名称</th><th>U 位</th><th class="name">状态</th></tr>'+
+    list.map(d=>`<tr><td class="name"><b>${d[1]}</b></td><td>${d[0]}</td><td><span class="st ok">在线</span></td></tr>`).join('')+'</table>';
+}
+$('#uRackSel').addEventListener('change',renderU);
+$('#uRack').addEventListener('click',e=>{const el=e.target.closest('[data-dev]');if(el)toast(el.dataset.dev+' · 点击可查看设备详情')});
+
+/* ================= 移动端预览 ================= */
+function renderPhone(){
+  const tab=state.phoneTab;
+  const titles={push:'告警通知',home:'动环监控',inspect:'巡检打卡'};
+  $('#phoneTitle').textContent=titles[tab];
+  if(tab==='push'){
+    $('#phoneBody').innerHTML=activeAlarms().map(a=>`<div class="notif">
+      <div class="nt" style="color:${a.lv==='crit'?'#fca5a5':a.lv==='major'?'#fdba74':'#fde047'}">${a.lv==='crit'?'⛔':a.lv==='major'?'⚠':'ℹ'} ${a.title}</div>
+      <div class="nb">${a.dev} · 当前值 ${a.val}</div><div class="nm">${a.time} · 点击查看详情</div></div>`).join('')+
+      '<div class="notif" style="opacity:.6"><div class="nt">✓ 告警已确认</div><div class="nb">电池组电压偏低 · 已由王工处理</div><div class="nm">14:35</div></div>';
+  }else if(tab==='home'){
+    $('#phoneBody').innerHTML=`<div class="mcard"><div style="font-size:11px;color:#8ba0c0;margin-bottom:8px">主数据中心 · A栋3层</div>
+      <div class="mkpi"><span>PUE</span><b style="color:#22d3ee">1.42</b></div><div class="mkpi"><span>总负载</span><b>286 kW</b></div>
+      <div class="mkpi"><span>在线设备</span><b>128/132</b></div><div class="mkpi"><span>活动告警</span><b style="color:#ef4444">3</b></div></div>
+      <div class="mcard"><div style="font-size:11px;color:#8ba0c0;margin-bottom:6px">温度概览</div>
+      <div class="mkpi"><span>A区均温</span><b>24.3℃</b></div><div class="mkpi"><span>B区最高</span><b style="color:#ef4444">34.2℃</b></div></div>
+      <div class="mcard"><div style="font-size:11px;color:#8ba0c0;margin-bottom:6px">快捷入口</div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap"><span class="pill" style="background:#1c2942;color:#8ba0c0">⚡ 供配电</span><span class="pill" style="background:#1c2942;color:#8ba0c0">🌡 环境</span><span class="pill" style="background:#1c2942;color:#8ba0c0">⚠ 告警</span></div></div>`;
+  }else{
+    $('#phoneBody').innerHTML=`<div class="mcard"><div style="font-size:12px;font-weight:600;margin-bottom:8px">今日巡检 · 早班</div>
+      ${[['A区机房温湿度','已完成','ok'],['配电室设备检查','已完成','ok'],['空调系统巡检','待巡检','warn'],['消防设施检查','待巡检','warn']].map(x=>
+        `<div class="mkpi"><span>${x[0]}</span><b style="color:${x[2]==='ok'?'#22c55e':'#f59e0b'}">${x[1]}</b></div>`).join('')}</div>
+      <div class="mcard" style="text-align:center;padding:18px"><div style="font-size:30px">▣</div>
+      <div style="font-size:11px;color:#8ba0c0;margin:8px 0">扫描点位二维码打卡</div><button class="btn sm" style="background:#22d3ee;color:#04121f;border:0">开始巡检</button></div>`;
+  }
+  const navs=tab==='inspect'
+    ? [['◈','监控'],['⚠','告警'],['▣','巡检',1],['☰','我的']]
+    : [['◈','监控',tab==='home'?1:0],['⚠','告警',tab==='push'?1:0],['▣','巡检'],['☰','我的']];
+  $('#phoneNav').innerHTML=navs.map(n=>`<div class="${n[2]?'on':''}"><span>${n[0]}</span>${n[1]}</div>`).join('');
+}
+$('#phoneTab').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;state.phoneTab=b.dataset.t;
+  $$('#phoneTab button').forEach(x=>x.classList.toggle('active',x===b));renderPhone()});
+function renderPushSettings(){
+  $('#pushSettings').innerHTML=channels.map(c=>`<div class="li"><i class="dotc" style="background:${c.on?'var(--green)':'var(--dim)'}"></i>
+    <div class="t"><b>${c.name}</b><small>${c.desc}</small></div>
+    <span class="sw ${c.on?'on':''}" onclick="toggleChannel('${c.id}')"><i></i></span></div>`).join('')+
+    `<div class="kv" style="margin-top:12px"><span>严重告警立即推送</span><b style="color:var(--green)">已开启</b></div>
+     <div class="kv"><span>免打扰时段</span><b>23:00 - 07:00（仅严重）</b></div>
+     <div class="kv"><span>告警升级</span><b>10 分钟未处理升级主管</b></div>`;
+}
+
+/* ================= 视频 AI 识别 ================= */
+function renderAiVision(){
+  $('#camGrid').innerHTML=aiCams.map(c=>{
+    const box=c.box?`<div class="box ${c.amber?'amber':''}" style="left:${c.box.l}%;top:${c.box.t}%;width:${c.box.w}%;height:${c.box.h}%"><span class="bl">${c.label}</span></div>`:'';
+    return `<div class="camai" data-cam="${c.id}">
+      <div class="gridf"></div><div class="scan"></div>
+      <div class="camtop"><i class="recdot" style="${c.rec?'':'background:#5b7096;box-shadow:none;animation:none'}"></i><span class="camname">${c.name}</span><span class="camst ${c.hit?'hit':''}">${!c.rec?'离线':(c.hit?'● '+c.type:'正常')}</span></div>
+      ${box}
+      <div class="camfoot"><span>${c.id}</span><span>${c.rec?'1920×1080 · 25fps':'—'}</span></div>
+    </div>`;
+  }).join('');
+  renderAiEvents();renderAiAlgos();
+}
+function renderAiEvents(){
+  const pending=aiEvents.filter(e=>!e.handled).length;
+  $('#aiPendingCnt').textContent=pending;$('#navAiCnt').textContent=pending;
+  $('#aiEvents').innerHTML=aiEvents.map((e,i)=>{
+    const col=e.lv==='crit'?'var(--crit)':e.lv==='major'?'var(--major)':e.lv==='minor'?'var(--minor)':'var(--info)';
+    return `<div class="aievt"><div class="thumb" style="background:linear-gradient(140deg,#0d2333,${e.lv==='crit'?'#5a1a1f':'#1b3a4f'})"></div>
+      <div class="ei"><div class="et"><i class="dotc" style="background:${col}"></i>${e.type}${e.maybe?' <span style="font-size:9px;color:var(--amber)">疑似误报</span>':''}</div>
+      <div class="em">${e.t} · ${e.cam} · 置信度 <span class="conf">${e.conf}</span></div></div>
+      <button class="btn sm ${e.handled?'':'ok'}" ${e.handled?'disabled':''} onclick="handleAiEvt(${i})">${e.handled?'已处置':'处置'}</button></div>`;
+  }).join('');
+}
+window.handleAiEvt=function(i){aiEvents[i].handled=true;renderAiEvents();toast('AI 事件已标记处置')};
+function renderAiAlgos(){
+  $('#aiAlgos').innerHTML=aiAlgos.map(a=>`<div class="alg"><span style="font-size:15px">${a.id==='fire'?'🔥':a.id==='intrude'?'🚶':a.id==='helmet'?'⛑':a.id==='stay'?'⏱':'👥'}</span>
+    <div class="an">${a.name}<div class="as">${a.desc}</div></div>
+    <div class="sw ${a.on?'on':''}" onclick="toggleAlgo('${a.id}')"><i></i></div></div>`).join('');
+}
+window.toggleAlgo=function(id){const a=aiAlgos.find(x=>x.id===id);a.on=!a.on;renderAiAlgos();toast(a.name+(a.on?'已启用':'已停用'))};
+$('#camGrid').addEventListener('click',e=>{const el=e.target.closest('[data-cam]');if(el)toast('摄像头 '+el.dataset.cam+' · 点击查看完整视频回放')});
+
+/* ================= 机器人巡检 ================= */
+function renderRobot(){
+  $('#botGrid').innerHTML=bots.map(b=>`<div class="bot"><div class="bh"><div class="bi">${b.ic}</div>
+    <div><div class="bn">${b.name}</div><div style="font-size:10px;color:var(--dim)">${b.pos}</div></div>
+    <div class="bs" style="${b.stc==='off'?'background:rgba(239,68,68,.16);color:#ff9a9a':b.stc==='idle'?'background:rgba(245,158,11,.16);color:#fcd34d':''}">${b.st}</div></div>
+    <div class="bm"><div><b>${b.battery}%</b><span>电量</span></div><div><b>${b.done}</b><span>已巡检点</span></div><div><b>${b.total}</b><span>今日总数</span></div></div>
+    <div class="battery"><i style="width:${b.battery}%;${b.battery<40?'background:linear-gradient(90deg,var(--amber),var(--red))':''}"></i></div>
+    <div style="font-size:10px;color:var(--dim);margin-top:7px">当前任务：${b.task}</div></div>`).join('');
+  $('#pipe').innerHTML=pipeNodes.map((n,i)=>`<div class="pnode ${n.done?'done':''} ${n.cur?'cur':''}"><div class="pn">${n.n}</div><div class="pt">${n.t}</div><div class="ps">${n.s}</div></div>`+(i<pipeNodes.length-1?'<div class="parrow">→</div>':'')).join('');
+  $('#botFindings').innerHTML=botFindings.map(f=>`<div class="aievt"><div class="thumb" style="display:grid;place-items:center;font-size:18px;background:${f.lv==='crit'?'#4a171c':'#1b3a4f'}">${f.ic}</div>
+    <div class="ei"><div class="et">${f.title}</div><div class="em">${f.t} · ${f.desc}</div></div></div>`).join('');
+}
+
+/* ================= 故障预测 ================= */
+function renderPredict(){
+  $('#healthList').innerHTML=healthData.map(h=>`<div class="health"><div class="hname">${h.name}</div><div class="hbar"><i style="width:${h.v}%;background:${h.c}"></i></div><div class="hv" style="color:${h.c}">${h.v}</div></div>`).join('');
+  $('#riskList').innerHTML=risks.map(r=>`<div class="risk"><div class="ri">${r.ic}</div><div><div class="rt">${r.t}</div><div class="rd">${r.d}</div></div></div>`).join('');
+  drawPredChart();
+}
+function drawPredChart(){
+  const cv=$('#predChart');if(!cv)return;
+  const dpr=window.devicePixelRatio||1,rect=cv.getBoundingClientRect();
+  if(!rect.width)return;
+  cv.width=rect.width*dpr;cv.height=rect.height*dpr;
+  const ctx=cv.getContext('2d');ctx.scale(dpr,dpr);
+  const W=rect.width,H=rect.height,pad={l:44,r:14,t:16,b:28};
+  const cfg=predSeries[state.predMetric];
+  // 12 个历史点 + 6 个预测点
+  const hist=Array.from({length:12},(_,i)=>cfg.base+i*(cfg.threshold-cfg.base)*0.055+Math.sin(i*1.3)*0.4);
+  const last=hist[hist.length-1];
+  const pred=Array.from({length:6},(_,i)=>last+(cfg.threshold-last)*((i+1)/6)*0.92);
+  const all=hist.concat(pred),n=all.length;
+  const min=cfg.base*0.85,max=cfg.threshold*1.06;
+  const X=i=>pad.l+i/(n-1)*(W-pad.l-pad.r),Y=v=>pad.t+(max-v)/(max-min)*(H-pad.t-pad.b);
+  ctx.font='10px Consolas';ctx.strokeStyle='#22324f';ctx.fillStyle='#5b7096';ctx.lineWidth=1;
+  for(let i=0;i<=4;i++){const y=pad.t+i/4*(H-pad.t-pad.b);ctx.beginPath();ctx.moveTo(pad.l,y);ctx.lineTo(W-pad.r,y);ctx.stroke();ctx.fillText((max-i/4*(max-min)).toFixed(1),4,y+3)}
+  ctx.fillStyle='#5b7096';for(let i=0;i<n;i+=2)ctx.fillText(i<12?'D-'+(12-i):'D+'+(i-11),X(i)-9,H-8);
+  // 阈值线
+  ctx.save();ctx.setLineDash([6,4]);ctx.strokeStyle='rgba(239,68,68,.6)';ctx.beginPath();ctx.moveTo(pad.l,Y(cfg.threshold));ctx.lineTo(W-pad.r,Y(cfg.threshold));ctx.stroke();
+  ctx.fillStyle='#ef4444';ctx.fillText('故障阈值 '+cfg.threshold+cfg.unit,W-pad.r-96,Y(cfg.threshold)-6);ctx.restore();
+  // 历史实线
+  ctx.beginPath();hist.forEach((v,i)=>i?ctx.lineTo(X(i),Y(v)):ctx.moveTo(X(i),Y(v)));ctx.strokeStyle='#22d3ee';ctx.lineWidth=2;ctx.stroke();
+  hist.forEach((v,i)=>{ctx.beginPath();ctx.arc(X(i),Y(v),2.2,0,7);ctx.fillStyle='#22d3ee';ctx.fill()});
+  // 预测虚线（从 last 开始）
+  ctx.save();ctx.setLineDash([5,4]);ctx.beginPath();ctx.moveTo(X(11),Y(last));pred.forEach((v,i)=>ctx.lineTo(X(12+i),Y(v)));ctx.strokeStyle='#f59e0b';ctx.lineWidth=2;ctx.stroke();ctx.restore();
+  // 预测置信区间阴影
+  ctx.beginPath();ctx.moveTo(X(11),Y(last));
+  pred.forEach((v,i)=>ctx.lineTo(X(12+i),Y(v+0.9)));
+  for(let i=pred.length-1;i>=0;i--)ctx.lineTo(X(12+i),Y(pred[i]-0.9));
+  ctx.closePath();ctx.fillStyle='rgba(245,158,11,.12)';ctx.fill();
+  pred.forEach((v,i)=>{ctx.beginPath();ctx.arc(X(12+i),Y(v),2.2,0,7);ctx.fillStyle='#f59e0b';ctx.fill()});
+  // 预测交点标注
+  const crossX=X(17),crossY=Y(pred[5]);
+  ctx.beginPath();ctx.arc(crossX,crossY,5,0,7);ctx.strokeStyle='#ef4444';ctx.lineWidth=2;ctx.stroke();
+  ctx.fillStyle='#ef4444';ctx.font='10px Microsoft YaHei';ctx.fillText('≈6天后达阈值',crossX-90,crossY+16);
+}
+$('#predMetric').addEventListener('change',e=>{state.predMetric=e.target.value;drawPredChart()});
+window.addEventListener('resize',()=>{if(state.page==='predict')drawPredChart()});
+
+/* ================= 协议接入 ================= */
+function renderIntegration(){
+  $('#protoGrid').innerHTML=protocols.map(p=>`<div class="pcard"><div class="ph2"><div class="pi">${p.ic}</div><div><div class="pt2">${p.name}</div><div class="pd">${p.desc}</div></div><div class="pstat" style="${p.stat==='待启用'?'background:rgba(245,158,11,.16);color:#fcd34d':''}">${p.stat}</div></div>
+    <div class="kv" style="border-top:1px solid var(--line);padding-top:8px;margin-top:4px"><span>采集点位</span><b>${p.pts||'—'}</b></div></div>`).join('');
+  $('#northList').innerHTML=northIfs.map(n=>`<div class="aievt"><div style="width:30px;height:30px;border-radius:8px;display:grid;place-items:center;background:rgba(167,139,250,.14);font-size:15px">📤</div>
+    <div class="ei"><div class="et">${n.name} <span style="font-size:9px;color:${n.stat==='启用'?'var(--green)':'var(--dim)'}">· ${n.stat}</span></div><div class="em">${n.desc}<br>${n.url} · ${n.auth}</div></div></div>`).join('');
+  $('#thirdList').innerHTML=thirdSystems.map(s=>`<div class="aievt"><div style="width:30px;height:30px;border-radius:8px;display:grid;place-items:center;background:rgba(59,130,246,.14);font-size:15px">${s.ic}</div>
+    <div class="ei"><div class="et">${s.name}</div><div class="em">${s.desc}</div></div>
+    <span style="font-size:10px;padding:2px 7px;border-radius:8px;background:${s.stat==='已对接'?'rgba(34,197,94,.16)':s.stat==='对接中'?'rgba(245,158,11,.16)':'rgba(91,112,150,.16)'};color:${s.stat==='已对接'?'#7ee2a0':s.stat==='对接中'?'#fcd34d':'#8ba0c0'}">${s.stat}</span></div>`).join('');
+}
+
+/* ================= 值班巡检 ================= */
+function renderPatrol(){
+  $('#calGrid').innerHTML=weekDays.map((d,di)=>`<div class="cd ${di===0?'today':''}"><div class="dn">${d}</div>${dutyRoster[di].map(sh=>`<div class="shift sh-${sh[0][0]==='早'?'m':sh[0][0]==='中'?'a':'n'}">${sh[0]}</div>`).join('')}</div>`).join('');
+  $('#patrolPlans').innerHTML=patrolPlans.map(p=>`<div class="aievt"><div style="width:30px;height:30px;border-radius:8px;display:grid;place-items:center;background:rgba(34,211,238,.12);font-size:15px">${p.ic}</div>
+    <div class="ei"><div class="et">${p.name}</div><div class="em">${p.cycle} · ${p.owner} · 下次 ${p.next}</div></div>
+    <span style="font-size:10px;padding:2px 7px;border-radius:8px;background:rgba(34,197,94,.16);color:#7ee2a0">${p.st}</span></div>`).join('');
+  $('#patrolPoints').innerHTML=patrolPoints.map(p=>`<div class="point"><div class="pic">${p.ic}</div><div class="pn2">${p.name}<small>${p.loc} · ${p.desc}</small></div></div>`).join('');
+}
+
+/* ================= 初始化 ================= */
+renderRacks();renderOverviewCards();renderPower();renderEnv();renderHvac();renderSecurity();renderDevices();renderAlarms();updateAlarmBadges();
+renderRules();renderChannels();renderTickets();renderSops();renderReport();renderFloor3d();renderSld();renderU();renderPhone();renderPushSettings();
+renderAiVision();renderRobot();renderPredict();renderIntegration();renderPatrol();
+</script>
+</body>
+</html>

@@ -1,0 +1,90 @@
+# RS485 Modbus 温湿度传感器配置
+
+# 串口配置
+serial:
+  port: "COM3"          # 串口设备，Windows下为COMx，Linux下为/dev/ttyUSBx
+  baud_rate: 9600       # 波特率
+  parity: "N"           # 奇偶校验 (N, O, E)
+  data_bits: 8          # 数据位
+  stop_bits: 1          # 停止位
+
+# 采集器配置
+# 默认关闭，请在 Web 页面“传感器管理”中打开 Modbus 采集开关。
+# 打开时若 serial.port 为空或未配置 modbus 驱动，接口会拒绝并提示。
+collector:
+  enabled: false        # 是否启用 RS485 Modbus 轮询采集
+  interval: 10          # 默认采集间隔（秒），传感器未单独配置 interval 时使用
+  timeout: 2            # 通信超时（秒）
+  retry_count: 3        # 重试次数
+
+# 存储配置
+# edge_outbox：边缘端只保留未发送队列（SQLite），历史数据写入中心 InfluxDB 3.x。
+# 生产环境请使用 edge_outbox，不要用 sqlite 长期保存原始数据。
+storage:
+  type: "edge_outbox"
+  path: "./data/outbox.db"   # 未发送队列文件
+  outbox:
+    flush_interval: 1        # 转发间隔（秒）
+    batch_size: 5000         # 单次最多转发行数
+    max_bytes: 2147483648    # 队列上限 2 GiB，超出后从最旧数据开始丢弃
+    max_age_days: 7          # 队列数据最长保留 7 天，避免中心长时间不可达时写满磁盘
+
+# 中心 InfluxDB 3.x 写入配置
+# 建库（保留期 1 年 + 1 个月缓冲，InfluxDB 3.x 建库后不可修改保留期）：
+#   influxdb3 create database --retention-period 1y1mo fsu
+influx:
+  url: "http://127.0.0.1:8181"   # InfluxDB 3.x HTTP 服务地址
+  database: "fsu"
+  token: ""                       # InfluxDB 3.x Core 默认关闭认证；启用认证时填写
+  timeout: 10                     # 单次写入超时（秒）
+
+# 后端 HTTP API：前端静态文件由 Nginx 托管，/api 反向代理到这里
+api:
+  enabled: true
+  listen: ":8080"
+
+# 登录验证
+# 默认启用，内置管理员账号 admin / admin123，首次登录后请在页面右上角修改密码。
+# 密码只保存 PBKDF2-HMAC-SHA256 哈希。忘记密码时可执行：
+#   "新密码" | ./bin/fsu-core -hash-password
+# 将输出的哈希替换到对应账号的 password_hash，然后重启 fsu-core。
+auth:
+  enabled: true
+  session_ttl_hours: 12       # 会话有效期（小时），进程重启后需重新登录
+  users:
+    - username: admin
+      password_hash: "pbkdf2_sha256$210000$IyW1wlDc1nk5nVtWHCNP8Q$VvcNNawma3IuB9ac3kW5oqCgFWAZ/4peaYNtiDXT/ww"
+
+# 传感器配置：默认留空，请在 Web 页面“传感器管理”中添加。
+# 通过 Web/API 添加后，fsu-core 会把配置写回本文件。
+sensors: []
+
+# 仁硕电子（建大仁科）WiFi 温湿度计接入配置
+# 设备作为 TCP 客户端主动连接本服务并上报数据，默认端口 2404。
+# 默认关闭，请在 Web 页面“传感器管理”中打开 rsnet 接入开关。
+rsnet:
+  enabled: false        # 是否启用 rsnet 服务端，默认由前端开关控制
+  listen: ":2404"       # 监听地址，设备侧需将服务器 IP/端口配置为对应值
+  # 默认为空，请在 Web 页面“传感器管理”中添加。
+  # device_id 为设备编号（登录帧中携带），node_id 为节点号（实时帧中的节点序号）。
+  sensors: []
+
+# 人工录入传感器
+# 用于没有联网功能、需要人工抄录的温湿度计。此类传感器不参与自动采集，
+# 也没有采集周期；数据通过前端“录入数据”或 POST /api/v1/manual-reading 写入。
+# 默认为空，请在 Web 页面“传感器管理”中添加。
+manual_sensors: []
+
+# 插件（驱动进程）配置
+# fsu-core 依据此段按需拉起各厂商驱动进程；用不到的驱动保持 enabled: false，
+# 或不部署对应可执行文件即可，核心进程无需改动。
+# 所有驱动默认关闭，启用状态由 Web 页面“传感器管理”中的开关写回本文件。
+plugins:
+  socket: "/tmp/fsu-core.sock"   # fsu-core 与驱动进程通信的 Unix 域套接字
+  drivers:
+    - name: rsnet
+      command: "./bin/fsu-driver-rsnet"
+      enabled: false
+    - name: modbus
+      command: "./bin/fsu-driver-modbus"
+      enabled: false
