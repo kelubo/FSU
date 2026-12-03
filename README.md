@@ -35,6 +35,19 @@ FSU（Field Supervision Unit，现场监控单元）是直接面向机房设备�
 - **已实现**：机房温度、相对湿度。
 - **规划中**：市电、UPS、电池组、配电柜（PDU）、门禁、视频、烟雾、水浸、网络设备状态等。
 
+### 1.5 仓库包含两个子系统
+
+本仓库除 FSU 监控主系统外，还包含一个**独立的 UPS 编排子系统**：
+
+| 子系统 | 目录 | 做什么 | 技术栈 |
+|---|---|---|---|
+| **FSU 监控主系统** | `cmd/` `internal/` `web/` `configs/` `deploy/` | 采集温湿度、长期存储、Web 展示 | Go 1.21 + Vue 3 |
+| **UPS 编排子系统** | [`ups-orchestrator/`](ups-orchestrator/INDEX.md) | UPS 断电后有序关机、来电顺序恢复、状态面板 | Bash + Python(Flask) |
+
+两者**共用 UPS 的 NMC 管理卡（SNMP），但互不调用**——断电时 FSU 可能不可用，而 UPS 编排必须能独立工作。详见 [ups-orchestrator/INDEX.md](ups-orchestrator/INDEX.md)。
+
+> UPS 编排子系统的完整文档在其目录内的 `README.md`，本文档（`README.md`）只描述 FSU 主系统。
+
 ---
 
 ## 2. 总体架构
