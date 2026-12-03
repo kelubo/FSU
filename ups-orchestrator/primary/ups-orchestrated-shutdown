@@ -79,6 +79,18 @@ export UPS_RUN_MODE
 STATE_LIB="${UPS_STATE_LIB:-/usr/local/bin/ups-state.sh}"
 [ -r "$STATE_LIB" ] && . "$STATE_LIB"
 
+# 告警通知模块（不存在时静默降级；告警是附加能力，绝不能影响关机）
+# 可用 UPS_NOTIFY_LIB 覆盖路径，便于演练与测试
+NOTIFY_LIB="${UPS_NOTIFY_LIB:-/usr/local/bin/ups-notify.sh}"
+if [ -r "$NOTIFY_LIB" ]; then
+  . "$NOTIFY_LIB"
+else
+  notify_send(){ return 0; }      # 未部署告警模块时的空实现
+  notify_flush(){ return 0; }
+  notify_event(){ return 0; }
+fi
+
+
 # 演练时该等多久：优先用历史真实耗时，其次用默认值
 # 用法：drill_wait <step_id> <默认秒数>
 drill_wait(){
@@ -198,6 +210,18 @@ if [ "$DRYRUN" -eq 1 ]; then
   log "================================================================"
 fi
 command -v state_init >/dev/null 2>&1 && state_init "${UPS_RUN_MODE}"
+
+# 【告警 1】停电超时，开始编排 —— 这是最重要的告警，必须立即发出
+notify_event NOTIFY_ON_POWER_LOSS warn "市电中断，开始关机编排" \
+  "市电已中断超过等待时间，正在执行有序关机。
+UPS 状态：${ups_status}
+负载：$(upsc "$UPS_NAME" ups.load 2>/dev/null || echo '?')%
+剩余续航：$(upsc "$UPS_NAME" battery.runtime 2>/dev/null || echo '?') 秒
+节点数：PVE $(echo $CEPH_NODES|wc -w) 台 / GPU $(echo $GPU_NODES|wc -w) 台" \
+  "power-loss-${UPS_RUN_ID}"
+
+# 来电后补发积压的告警
+notify_flush
 log "配置文件：$CONFIG_FILE"
 
 # ---------- 解析 PVE 节点清单 ----------
@@ -233,12 +257,16 @@ for n in $GPU_NODES; do
   if abort_allowed || [ -e "$CANCEL_FILE" ]; then
     log "  市电已恢复或已取消，中止后续关机（已关节点靠带外 iDRAC 开机恢复）"
     command -v state_finish >/dev/null 2>&1 && state_finish aborted "提交点前中止"
+    notify_event NOTIFY_ON_POWER_RESTORE info "市电已恢复，关机已中止" \
+      "在越过提交点之前检测到市电恢复，已安全中止关机流程。
+已关闭的节点需人工或带外方式重新开机。"
     exit 0
   fi
   log "  关闭 GPU 节点 $n（直接 poweroff，不停业务）"
   dry_act "ssh root@$n ups-shutdown" $SSH "root@$n" '/usr/local/bin/ups-shutdown' >> "$LOG" 2>&1
   if [ $? -ne 0 ]; then
     log "  警告：$n 关机命令执行失败，继续处理下一节点"
+    notify_event NOTIFY_ON_STEP_FAIL warn "GPU 节点关机失败：$n" "SSH 执行 ups-shutdown 返回非 0，继续处理下一节点。"
   fi
   # 演练时按历史真实耗时"假装"等到它下线，让后续步骤节奏贴近真实
   if [ "$DRYRUN" -eq 1 ]; then
@@ -329,6 +357,11 @@ fi
 COMMITTED=1
 command -v state_flag >/dev/null 2>&1 && state_flag committed true
 log ">>> 进入不可逆提交点：此后若来电只记录事件、坚持关到底 <<<"
+notify_event NOTIFY_ON_COMMITTED critical "已越过不可逆提交点" \
+  "开始停止主集群 VM，此后即使来电也会坚持关机到底。
+已完成：GPU 服务器、普通节点、隔离内网 PVE。
+接下来：停 VM/CT → 设 Ceph 标志 → 关 PVE → 关 UPS 输出。" \
+  "committed-${UPS_RUN_ID}"
 
 # ---------- 步骤 3/8：先停所有 Ceph 客户端（VM/CT），PVE 节点仍在线 ----------
 # Proxmox 官方要求：先停客户端，再设标志；pause 标志会暂停客户端 IO，
@@ -514,6 +547,12 @@ elif [ "$DRYRUN" -eq 1 ]; then
   command -v state_step >/dev/null 2>&1 && state_step ups done "[模拟] 未真正关输出"
 else
   log "步骤 7/8：预约关闭 UPS 总输出（网络设备随之断电，来电自动恢复）"
+  # 【告警】必须在关输出之前发！树莓派随后会断电，之后再发就发不出去了
+  notify_event NOTIFY_ON_COMPLETE critical "所有设备已关机，即将关闭 UPS 输出" \
+    "有序关机流程已全部完成，${UPS_OUTPUT_DELAY} 秒后关闭 UPS 总输出。
+届时树莓派与网络设备也会断电，将无法再发消息。
+来电后 NMC 自动恢复输出，设备按各自配置自启。" \
+    "complete-${UPS_RUN_ID}"
   schedule_ups_output_off "$UPS_OUTPUT_DELAY"
   command -v state_step >/dev/null 2>&1 && state_step ups done "已预约 ${UPS_OUTPUT_DELAY}s 后关输出"
 fi
@@ -539,5 +578,6 @@ fi
 command -v state_finish >/dev/null 2>&1 && state_finish done "编排完成"
 if [ "$DRYRUN" -eq 1 ]; then
   log "===== 演练结束：以上所有动作均为模拟，未对任何设备执行关机 ====="
+  log "提示：演练中发出的告警标题带有「[演练]」前缀，便于与真实事件区分"
   log "提示：下次真实运行会把各步实际耗时记入 $STATE_TIMING_FILE，演练将自动贴近真实节奏"
 fi

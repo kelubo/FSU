@@ -788,6 +788,10 @@ ipmitool -I lanplus -H <BMC_IP> -U <user> -P <pass> chassis power status
 |---|---|---|
 | `primary/ups-orchestrator.conf` | 主机 `/etc/ups-orchestrator.conf` | **站点配置**：节点清单、NMC 地址、SNMP 口令、时序参数。**改机房只改这里，不动脚本**；`chmod 600` |
 | `primary/ups-state.sh` | 主机 `/usr/local/bin/` | **状态上报模块**：编排每步写 `/run/ups-state.json`；真实运行后学习各步耗时 |
+| `primary/ups-notify.sh` | 主机 `/usr/local/bin/` | **告警模块**：五通道并发发送、去重、失败落盘、来电补发 |
+| `primary/ups-notify.conf` | 主机 `/etc/` | 告警配置：Webhook 地址、通道开关、事件开关。**含密钥，`chmod 600`** |
+| `primary/ups-heartbeat.sh` | 主机 `/usr/local/bin/` | **每日心跳 + 健康检查**：NMC 可达、UPS 状态、续航、文件完整性 |
+| `primary/ups-heartbeat.{service,timer}` | 主机 `/etc/systemd/system/` | 心跳定时器（每天 8:00，`Persistent=true` 断电后补跑） |
 | `dashboard/ups-dashboard.py` | 树莓派 `/opt/ups-dashboard/` | **只读状态面板后端**：SSE 推送 + UPS 指标 + 历史；绝不 SSH 节点 |
 | `dashboard/index.html` | 树莓派 `/opt/ups-dashboard/` | 面板前端：步骤卡片、进度条、横幅、历史回看，自适应手机 |
 | `primary/ups.conf` | 主机 `/etc/nut/` | snmp-ups 轮询 NMC-G2 |
@@ -1071,6 +1075,138 @@ chmod 600 /etc/ups-dashboard.token
 
 > 面板只读，不提供任何改状态的能力，即使暴露也无关机风险；但仍不建议暴露到公网。
 
+## 告警通知（primary/ups-notify.sh）
+
+### 为什么必须放在编排系统里，不能放在 FSU 监控端
+
+判断依据只有一个：**断电时谁还活着**。
+
+| | 断电时 | 能发告警吗 |
+|---|---|---|
+| **编排主机（树莓派）** | 由 UPS 供电，继续运行 | ✅ |
+| **FSU 监控端**（PVE 虚拟机） | 会被优先关掉 | ❌ |
+
+**最需要告警的那一刻（断电），FSU 监控端恰好已经不在。** 告警放在那里，就只能等来电后才发现"昨天断过电"。
+
+而编排系统本身已掌握全部信息：`upsc` 能读状态、脚本知道每步做到哪、成功还是失败。**这些它一直都知道，只是从没往外说过。**
+
+### 设计要点：三个"必须"
+
+**① 必须事发即发，不能攒到最后。**
+树莓派会在流程末尾断电（关 UPS 输出）。若告警等到流程结束才发，那时可能已经断网或已断电——**消息永远发不出去**。
+
+**② 必须秒级超时，绝不能拖住关机。**
+所有网络调用带 `--max-time 5`。告警是附加能力，**不能因为它失败而影响关机这件主线任务**。
+
+**③ 失败必须落盘，来电后补发。**
+发不出去的消息写入 `/var/lib/ups-notify/spool/`，来电后由心跳任务自动补发。**保证不漏，只是延迟。**
+
+### 架构：触发与送达分离
+
+```
+树莓派（触发 + 立即投递）──► 企业微信 / 钉钉 / 飞书 / Webhook / 邮件 ──► 手机
+        │
+        └─ 失败则落盘 spool ──► 来电后心跳任务补发
+```
+
+关键点：**推给外部之后，树莓派断电也不影响送达**——消息已经交出去了。
+
+### 支持的五种通道
+
+| 通道 | 适用 | 说明 |
+|---|---|---|
+| **企业微信群机器人** | 最推荐 | 配置最简单，手机直接收到，支持 Markdown |
+| 钉钉群机器人 | 同企业微信 | 需在安全设置里加 IP 白名单或关键词 |
+| 飞书群机器人 | 同上 | — |
+| **通用 Webhook** | 自建告警平台 | POST JSON：`{site, level, title, body, ts}`，可转短信/电话 |
+| 邮件 | 归档留痕 | 需本机配好 `msmtp` 或 `mail` |
+
+**可以同时启用多个**，一条消息会发往所有启用的通道。全部失败才落盘。
+
+### 告警的事件覆盖
+
+| 事件 | 级别 | 何时发 | 设计考量 |
+|---|---|---|---|
+| **市电中断，开始编排** | warn | 编排启动 | **最重要的告警**，事发即发 |
+| **越过不可逆提交点** | critical | 开始停 VM 前 | 此时已无法中止，告知"真的要关了" |
+| **所有设备已关机** | critical | **关 UPS 输出之前** | **必须前置**——之后树莓派就断电了 |
+| 某步执行失败 | warn | 步骤失败时 | 便于事后定位 |
+| 市电恢复，关机中止 | info | 提交点前中止 | 告知已关的机器需重新开机 |
+| 每日心跳 | info/warn | 每天 8:00 | 见下 |
+
+### 每日心跳：解决"沉默即正常"的陷阱
+
+告警系统有个根本缺陷：**它挂了，你也不知道**——因为没有消息，看起来跟"一切正常"一样。
+
+每日心跳就是解药：**每天固定时间发一条"我还活着"**。如果某天没收到，说明系统本身出问题了。
+
+心跳同时做健康检查，发现问题会改为发警告：
+
+| 检查项 | 异常判定 |
+|---|---|
+| NMC 可达性 | 读不到 `ups.status` |
+| UPS 状态 | 处于 OB（市电中断）、LB（低电量）或报警 |
+| 剩余续航 | 低于 15 分钟 |
+| 关键文件 | 编排脚本/配置缺失 |
+| 积压告警 | spool 中仍有未送达的消息 |
+
+### 部署
+
+```bash
+# 1. 告警模块
+cp primary/ups-notify.sh /usr/local/bin/
+chmod +x /usr/local/bin/ups-notify.sh
+
+# 2. 配置（含 Webhook 密钥，必须 600）
+cp primary/ups-notify.conf /etc/ups-notify.conf
+chown root:root /etc/ups-notify.conf
+chmod 600 /etc/ups-notify.conf
+# 然后编辑：填入 Webhook 地址，把对应 ENABLED 改为 1
+
+# 3. 心跳
+cp primary/ups-heartbeat.sh /usr/local/bin/
+chmod +x /usr/local/bin/ups-heartbeat.sh
+cp primary/ups-heartbeat.{service,timer} /etc/systemd/system/
+systemctl daemon-reload
+systemctl enable --now ups-heartbeat.timer
+
+# 4. 立刻测试通道是否通
+/usr/local/bin/ups-notify.sh test
+```
+
+**先用 `ups-notify.sh test` 确认能收到**，再等真实事件。测试消息会发往所有启用的通道。
+
+### 配置要点
+
+```bash
+NOTIFY_SITE="机房"                  # 出现在标题里，多机房时区分
+NOTIFY_TIMEOUT=5                    # 单次调用超时，别调大
+NOTIFY_DEDUP_WINDOW=300             # 同类事件去重窗口（防 NUT 反复触发刷屏）
+
+NOTIFY_WECOM_ENABLED=1
+NOTIFY_WECOM_WEBHOOK="https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=..."
+```
+
+事件开关在配置文件末尾（`NOTIFY_ON_*`），1=发、0=不发。**默认全开**——断电是低频事件，宁可多收几条。
+
+### 排错
+
+告警自身的日志在 `/var/lib/ups-notify/notify.log`：
+
+```
+2026-12-03 11:53:11 sent(warn): 市电中断 | 尝试=1 成功=1
+2026-12-03 11:53:20 dedup SKIP: 市电中断        ← 窗口期内重复，正常
+2026-12-03 11:54:40 spooled: 已越过提交点        ← 发不出去，已落盘
+```
+
+- **`尝试=0`**：没有启用任何通道，检查 `*_ENABLED` 是否为 1
+- **全部 FAIL**：网络不通或 Webhook 地址错，先用 `curl -X POST` 手工验证
+- **`spooled` 很多**：说明长期发不出去，查网络或换通道
+
+### 演练时的行为
+
+`UPS_DRYRUN=1` 演练时，告警标题会带 **`[演练]`** 前缀，避免误以为真的断电了。其余逻辑不变——这也顺带验证了告警链路。
+
 ## 验证清单
 
 1. `upsc c10ks@localhost` 能读到 `ups.status: OL`、`battery.charge`。
@@ -1087,6 +1223,9 @@ chmod 600 /etc/ups-dashboard.token
 7e. **取消开关**：编排运行到步骤 1 时 `touch /run/nut/cancel`，确认下一步前日志出现"检测到取消标志…取消关机编排"并退出；`rm -f /run/nut/cancel` 后再次触发验证不受影响。
 7f. **VM 优雅关机**：`pve/ups-stop-guests` 执行后，日志应为"请求 VM N 优雅关机（ACPI）"；若某数据库 VM 落在 180 秒内正常关机则**不应**出现"强制停止"告警；若出现告警，需检查该 VM 的 systemd 是否能响应 SIGTERM 并在超时内完成。
 7g. **NMC 网络唤醒（WoL）**：① 在「设置 → 网络唤醒」录入 NAS 的 MAC 并启用；② 点「测试」按钮，确认 NAS 能被唤醒（验证 MAC 填对）；③ **关键**：把 NAS 手动关机后**拔市电模拟闪断**（UPS 输出不断），10 秒后恢复市电，观察 NAS 是否被自动唤醒——手册未明确"输出未断"时是否发 WoL 包，这一步决定它能否替代树莓派发 WoL。结果无论成败都记下来。
+7g2. **告警通道**：部署后先跑 `/usr/local/bin/ups-notify.sh test`，确认各通道都能收到。**先测通再等真实事件**，否则真断电时才发现告警发不出去就晚了。注意企业微信/钉钉的 Webhook 有时效（部分配置会因长期未使用被冻结），建议把心跳当作通道的常态化验证。
+7g3. **断电时告警时序**：演练模式下观察告警顺序，应依次为「市电中断」→（越过提交点）「已越过不可逆提交点」→「所有设备已关机」。**关键是最后一条必须在关 UPS 输出之前发出**——若顺序颠倒，说明插入位置有问题，那时树莓派已断电，消息会丢。
+7g4. **心跳与补发**：手动执行 `systemctl start ups-heartbeat.service`，应收到一条心跳；若 UPS 正常则标题为「✅ 每日心跳：系统正常」。再人为断开网络发一条告警，检查是否落入 spool，恢复网络后心跳是否补发。
 7h. **电池测试排程**：NMC「控制 → 电池测试排程」新建一条月度计划，手动触发一次，确认「测量值 → 电池健康」状态变为"通过"；若为"警告/失败"，说明电池已衰减，**必须重新核算续航，不能沿用 300 秒计时**。
 8. NMC-G2 Web 确认「停电关机」阈值 30% 与「电池恢复后自动开机输出」已配置；`snmpset` 探测 RFC1628 控制组可写。
 9. 实测：拔市电后观察日志出现“已预约 N 秒后关闭 UPS 输出”，到点后网络设备与树莓派断电；恢复市电确认全部自启，PVE 清标志。

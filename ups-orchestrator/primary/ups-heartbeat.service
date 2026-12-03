@@ -1,0 +1,24 @@
+# ============================================================
+# UPS 编排 · 每日心跳与健康检查
+# ------------------------------------------------------------
+# 部署到：/etc/systemd/system/ups-heartbeat.service
+#         /etc/systemd/system/ups-heartbeat.timer
+# 启用：  systemctl daemon-reload && systemctl enable --now ups-heartbeat.timer
+# 手动测：systemctl start ups-heartbeat.service
+# ============================================================
+
+[Unit]
+Description=UPS 编排每日心跳与健康检查
+After=network-online.target nut-server.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+
+# 心跳运行时不能被误判为"有告警时关机"
+ExecStart=/usr/local/bin/ups-heartbeat.sh
+
+# 心跳失败（脚本本身出错）也要留下痕迹
+StandardOutput=journal
+StandardError=journal
+TimeoutStartSec=120
