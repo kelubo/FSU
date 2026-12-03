@@ -40,6 +40,16 @@ NOTIFY_SITE="机房"
 
 _load_notify_conf(){
   [ -r "$NOTIFY_CONF" ] || return 0
+  # 防御：告警配置绝不能与编排配置是同一个文件。
+  # 若相同，source 会覆盖编排刚加载的节点清单等变量，
+  # 导致"看起来加载了快照，实际被重置为空"这类隐蔽故障。
+  if [ -n "${UPS_ORCHESTRATOR_CONF:-}" ] && \
+     [ "$(readlink -f "$NOTIFY_CONF" 2>/dev/null || echo "$NOTIFY_CONF")" = \
+       "$(readlink -f "$UPS_ORCHESTRATOR_CONF" 2>/dev/null || echo "$UPS_ORCHESTRATOR_CONF")" ]; then
+    echo "错误：NOTIFY_CONF 与 UPS_ORCHESTRATOR_CONF 指向同一文件（$NOTIFY_CONF）" >&2
+    echo "      告警配置必须独立，否则会覆盖编排的节点清单等变量。" >&2
+    return 1
+  fi
   # shellcheck disable=SC1090
   . "$NOTIFY_CONF"
 }

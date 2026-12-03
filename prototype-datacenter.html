@@ -410,11 +410,16 @@
 
     <!-- ============ 供配电 ============ -->
     <section class="page" id="p-power">
-      <div class="ph"><h2>供配电监控</h2><span class="sub">市电 / UPS / 电池组 / 配电柜 PDU</span><span class="badge-live"><i class="pulse"></i> 实时</span></div>
+      <div class="ph"><h2>供配电监控</h2><span class="sub">山特 C10KS · 16×12V/24Ah · 单路输出</span><span class="badge-live"><i class="pulse"></i> 实时</span></div>
+      <div class="note" style="margin-bottom:12px">
+        <b>数据来源</b>：本页数值已对齐实际机房——C10KS 10kVA/9kW、当前负载 21%（约 1.9kW）、
+        电池 16 节 12V/24Ah 串联（192V）、估算续航约 87 分钟。
+        正式接入时由 FSU 从 NMC-G2 的 SNMP（RFC1628）读取，与 UPS 编排子系统共用同一数据源。
+      </div>
       <div class="grid g4" style="margin-bottom:14px">
-        <div class="kpi c-green"><div class="lab">市电输入</div><div class="val"><span id="pwMains">380</span><span class="unit">V</span></div><div class="foot">A相 · 频率 <b>50.0Hz</b></div></div>
-        <div class="kpi c-cyan"><div class="lab">UPS 输出负载率</div><div class="val"><span id="pwUpsLoad">62</span><span class="unit">%</span></div><div class="foot">容量 500kVA · 当前 <b>310kVA</b></div></div>
-        <div class="kpi c-blue"><div class="lab">电池组电压</div><div class="val"><span id="pwBat">432</span><span class="unit">V</span></div><div class="foot">后备时间 <b>约 18 分钟</b></div></div>
+        <div class="kpi c-green"><div class="lab">市电输入</div><div class="val"><span id="pwMains">210</span><span class="unit">Vac</span></div><div class="foot">单相 · 频率 <b>50.0Hz</b></div></div>
+        <div class="kpi c-cyan"><div class="lab">UPS 输出负载率</div><div class="val"><span id="pwUpsLoad">21</span><span class="unit">%</span></div><div class="foot">C10KS 10kVA/9kW · 当前约 <b>1.9kW</b></div></div>
+        <div class="kpi c-blue"><div class="lab">电池组电压</div><div class="val"><span id="pwBat">192</span><span class="unit">V</span></div><div class="foot">16×12V/24Ah · 后备 <b>约 87 分钟</b></div></div>
         <div class="kpi c-purple"><div class="lab">本月用电量</div><div class="val"><span>182,460</span><span class="unit">kWh</span></div><div class="foot">估算电费 <b>¥ 156,000</b></div></div>
       </div>
       <div class="grid g2" style="margin-bottom:14px">
@@ -775,7 +780,7 @@ const botFindings=[
   {t:'15:52',ic:'💧',title:'B区空调下方地面湿滑',desc:'疑似冷凝水，已通知保洁并标记为观察点，下次巡检复查。',lv:'minor'}
 ];
 const healthData=[
-  {name:'UPS-01',v:62,c:'var(--red)'},
+  {name:'UPS-01',v:21,c:'var(--green)'},
   {name:'空调AC-02',v:48,c:'var(--red)'},
   {name:'电池组BAT-01',v:76,c:'var(--amber)'},
   {name:'精密空调AC-01',v:88,c:'var(--green)'},
@@ -875,8 +880,8 @@ const envPts=[
 ];
 const circuits=[['照明',12,'#22d3ee'],['IT-A区',38,'#3b82f6'],['IT-B区',34,'#a78bfa'],['空调',58,'#f59e0b'],['UPS旁路',8,'#22c55e']];
 const devices=[
-  ['UPS-01','UPS','供配电','在线','192.168.10.11','2024-03-15'],
-  ['UPS-02','UPS','供配电','在线','192.168.10.12','2024-03-15'],
+  ['UPS-01','山特 C10KS','供配电','在线','192.168.1.20','2025-06-10'],
+
   ['PDU-A01','配电柜','供配电','在线','192.168.10.21','2024-03-20'],
   ['AC-01','精密空调','制冷','在线','192.168.10.31','2023-11-02'],
   ['AC-02','精密空调','制冷','warn','192.168.10.32','2023-11-02'],
@@ -954,21 +959,20 @@ function renderOverviewCards(){
   $('#ovAlarms').innerHTML=av.length?av.slice(0,4).map(a=>`<div class="alarm ${a.lv}" style="margin-bottom:8px">
     <span class="lv">${LV[a.lv].n}</span><div class="ai"><b>${a.title}</b><small>${a.dev}</small><div class="meta">${a.time} · ${a.val}</div></div></div>`).join(''):'<div class="empty" style="text-align:center;color:var(--dim);padding:30px">✓ 当前无活动告警</div>';
   $('#ovEnv').innerHTML=li('var(--cyan)','平均温度','24℃ 设定','24.3','℃')+li('var(--blue)','相对湿度','40-60%','48','%RH')+li('var(--red)','烟感','1 处告警','触发','')+li('var(--green)','漏水','12 测点','正常','');
-  $('#ovPower').innerHTML=li('var(--green)','市电 A 相','380V/50Hz','380','V')+li('var(--cyan)','UPS 负载率','容量 500kVA','62','%')+li('var(--blue)','电池电压','后备 18min','432','V')+li('var(--purple)','今日用电','累计','6,240','kWh');
+  $('#ovPower').innerHTML=li('var(--green)','市电输入','单相 220V/50Hz','210','Vac')+li('var(--cyan)','UPS 负载率','C10KS 10kVA','21','%')+li('var(--blue)','电池电压','16×24Ah','192','V')+li('var(--purple)','今日用电','累计','6,240','kWh');
   $('#ovHvac').innerHTML=li('var(--green)','AC-01 精密空调','制冷模式','22.0','℃')+li('var(--red)','AC-02 精密空调','通讯中断','离线','')+li('var(--green)','AC-03 精密空调','制冷模式','22.5','℃')+li('var(--cyan)','冷冻水供/回','7 / 12','7.0','℃');
 }
 
 /* ================= 供配电 ================= */
 function renderPower(){
   $('#upsList').innerHTML=[
-    ['UPS-01','主机 · 在线','62','#22d3ee','310 kVA'],
-    ['UPS-02','备机 · 在线','38','#3b82f6','190 kVA']
+    ['UPS-01','C10KS · 在线','21','#22d3ee','1.9 kW / 10 kVA']
   ].map(x=>`<div class="dev" style="margin-bottom:10px"><div class="dh"><span class="di">🔌</span><b>${x[0]}</b><span class="st ok">${x[1]}</span></div>
     <div style="display:flex;justify-content:space-between;font-size:11px;color:var(--muted)"><span>负载率</span><b style="color:${x[3]}">${x[2]}%</b></div>
     <div class="bar"><i style="width:${x[2]}%;background:${x[3]}"></i></div>
     <div class="kv" style="margin-top:8px"><span>当前负载</span><b>${x[4]}</b></div></div>`).join('');
   $('#pduList').innerHTML=[
-    ['电池组 BAT-01','432V','正常','ok'],['电池组 BAT-02','430V','正常','ok'],
+    ['电池组 BAT-01','192V / 24Ah','正常','ok'],
     ['PDU-A01','三相 380V','正常','ok'],['PDU-B01','三相 380V','正常','ok'],['PDU-B02','三相 380V','告警','warn']
   ].map(x=>`<div class="li"><i class="dotc" style="background:${x[3]==='ok'?'var(--green)':'var(--amber)'}"></i><div class="t"><b>${x[0]}</b><small>${x[2]}</small></div><div class="v"><b style="font-size:13px">${x[1]}</b></div></div>`).join('');
   $('#circuitBars').innerHTML=circuits.map(c=>`<div style="margin-bottom:13px;display:flex;align-items:center;gap:12px">
@@ -1057,7 +1061,7 @@ window.openAlarm=function(id){
 /* ================= 历史曲线 ================= */
 const histData={};
 function genHist(point,range){
-  const cfg={temp:{base:24,amp:2,hi:30,lo:18},hum:{base:48,amp:5,hi:60,lo:40},load:{base:62,amp:8,hi:85,lo:0},pue:{base:1.42,amp:.08,hi:1.5,lo:1},power:{base:286,amp:30,hi:360,lo:0}};
+  const cfg={temp:{base:24,amp:2,hi:30,lo:18},hum:{base:48,amp:5,hi:60,lo:40},load:{base:21,amp:3,hi:85,lo:0},pue:{base:1.42,amp:.08,hi:1.5,lo:1},power:{base:286,amp:30,hi:360,lo:0}};
   const c=cfg[point]||cfg.temp;
   const n=range==='1h'?60:range==='6h'?72:range==='24h'?96:84;
   const arr=[];for(let i=0;i<n;i++){
@@ -1276,7 +1280,7 @@ function renderSld(){
     '<div class="sld-line"></div>'+
     node('ATS 双电源切换','当前：市电主用','ok')+
     '<div class="sld-line"></div>'+
-    '<div class="sld-row" style="max-width:420px">'+node('UPS-01','500kVA · 负载 62%','ok')+node('UPS-02','500kVA · 负载 38%','ok')+'</div>'+
+    '<div class="sld-row" style="max-width:420px">'+node('UPS-01','C10KS 10kVA · 负载 21%','ok')+'</div>'+
     '<div class="sld-line"></div><div class="sld-bus"></div>'+
     '<div class="sld-row">'+node('PDU-A01','IT-A区','ok')+node('PDU-B01','IT-B区','ok')+node('PDU-B02','告警','warn')+node('空调配电','制冷','ok')+'</div>'+
     '<div class="sld-line"></div><div class="sld-bus"></div>'+

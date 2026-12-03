@@ -57,6 +57,32 @@ fi
 [ -z "$NMC_IP" ] && { echo "错误：$CONFIG_FILE 未配置 NMC_IP" >&2; exit 1; }
 [ -z "$SNMP_RW_COMMUNITY" ] && { echo "错误：$CONFIG_FILE 未配置 SNMP_RW_COMMUNITY" >&2; exit 1; }
 
+# ---------- 资产快照（优先于配置文件里的手工清单）----------
+# 快照由 FSU/CMDB 定期导出，路径与开关都在配置文件里。
+# 设计原则：快照存在就用它，不存在就回退到配置文件的手工清单，
+# 这样"还没接入 FSU"和"已接入"两种状态都能工作。
+INVENTORY_FILE="${INVENTORY_FILE:-/var/lib/ups-orchestrator/inventory.json}"
+INVENTORY_USE="${INVENTORY_USE:-1}"
+INVENTORY_LOADED=0
+
+if [ "$INVENTORY_USE" -eq 1 ] && [ -r "$INVENTORY_FILE" ]; then
+  # 校验通过才采用，避免坏快照导致关错机器
+  INV_TOOL="${UPS_INVENTORY_TOOL:-/usr/local/bin/ups-inventory.py}"
+  if [ -r "$INV_TOOL" ] && python3 "$INV_TOOL" validate "$INVENTORY_FILE" >/dev/null 2>&1; then
+    # shellcheck disable=SC1090
+    # 注意：tr -d '\r' 不可省略。若快照工具在 Windows 下被调用，
+    # 输出会带 CRLF，eval 后变量值会混入 \r，导致节点名匹配失败。
+    inv_vars=$(python3 "$INV_TOOL" export-env "$INVENTORY_FILE" 2>/dev/null | tr -d '\r')
+    if [ -n "$inv_vars" ]; then
+      eval "$inv_vars"
+      INVENTORY_LOADED=1
+    fi
+  else
+    # 校验不通过：记录但不使用，回退到配置文件（绝不用坏数据关机）
+    INV_VALIDATE_FAILED=1
+  fi
+fi
+
 log(){ echo "$(date '+%F %T') $*" >> "$LOG"; logger -t ups "$*"; }
 
 # ============================================================
@@ -224,9 +250,27 @@ UPS 状态：${ups_status}
 notify_flush
 log "配置文件：$CONFIG_FILE"
 
+# ---------- 资产来源说明 ----------
+if [ "$INVENTORY_LOADED" -eq 1 ]; then
+  log "资产快照：$INVENTORY_FILE（已校验通过，节点清单以快照为准）"
+elif [ "${INV_VALIDATE_FAILED:-0}" -eq 1 ]; then
+  log "警告：资产快照 $INVENTORY_FILE 校验失败，已回退到配置文件中的手工清单"
+  log "      请运行 ups-inventory.py validate 查看具体错误"
+  notify_event NOTIFY_ON_STEP_FAIL warn "资产快照校验失败，已回退手工配置" \
+    "快照文件：$INVENTORY_FILE
+校验未通过，编排改用 $CONFIG_FILE 中的手工节点清单。
+请检查快照格式，避免下次仍回退。"
+else
+  log "资产快照：未启用或不存在（$INVENTORY_FILE），使用配置文件中的手工清单"
+fi
+
 # ---------- 解析 PVE 节点清单 ----------
+# 优先级：资产快照 > 自动发现 > 配置文件
 # CEPH_AUTO_DISCOVER=1：通过 pvecm nodes 自动发现，集群扩缩容无需改脚本
-if [ "$CEPH_AUTO_DISCOVER" -eq 1 ]; then
+if [ "$INVENTORY_LOADED" -eq 1 ]; then
+  log "PVE 节点来自资产快照：$CEPH_NODES"
+  [ -z "$CEPH_FLAG_NODE" ] && CEPH_FLAG_NODE="${CEPH_NODES%% *}"
+elif [ "$CEPH_AUTO_DISCOVER" -eq 1 ]; then
   auto_nodes=$(discover_ceph_nodes)
   if [ -n "$auto_nodes" ]; then
     CEPH_NODES="$auto_nodes"
@@ -241,13 +285,31 @@ else
 fi
 
 if [ -z "$CEPH_NODES" ]; then
-  log "错误：PVE 节点清单为空，无法继续（请检查 $CONFIG_FILE）"
+  log "错误：PVE 节点清单为空，无法继续（请检查 $CONFIG_FILE 或资产快照）"
   exit 1
 fi
 [ -z "$CEPH_FLAG_NODE" ] && CEPH_FLAG_NODE="${CEPH_NODES%% *}"
 log "GPU 节点：${GPU_NODES:-（无）}"
 log "普通 Linux 节点：${LINUX_NODES:-（无）}"
 log "ceph 命令节点：$CEPH_FLAG_NODE"
+
+# 快照与实时探测的交叉校验：若快照标记了 MON 节点，与 ceph mon dump 比对
+if [ "$INVENTORY_LOADED" -eq 1 ] && [ -n "${INVENTORY_MON_NODES:-}" ] && [ "$PROTECT_MON" -eq 1 ]; then
+  live_mon=$($SSH "root@$CEPH_FLAG_NODE" \
+    "ceph mon dump 2>/dev/null | awk '/^[0-9]+:/ {n=\$NF; sub(/^mon\./,\"\",n); print n}'" 2>/dev/null | tr '\n' ' ')
+  if [ -n "$live_mon" ]; then
+    if [ "$(echo $live_mon | tr ' ' '\n' | sort | tr '\n' ' ')" != \
+         "$(echo $INVENTORY_MON_NODES | tr ' ' '\n' | sort | tr '\n' ' ')" ]; then
+      log "警告：MON 节点与快照不一致｜快照：$INVENTORY_MON_NODES｜实时：$live_mon"
+      notify_event NOTIFY_ON_STEP_FAIL warn "MON 节点与资产快照不一致" \
+        "快照记录：$INVENTORY_MON_NODES
+实时探测：$live_mon
+编排仍以实时探测为准（更可靠），但说明快照可能已过期。"
+    else
+      log "MON 节点与快照一致：$live_mon"
+    fi
+  fi
+fi
 log "提交点 = 开始停主集群 VM 之前；此前来电或 touch $CANCEL_FILE 可安全中止，此后必须关到底"
 
 # ---------- 步骤 1/8：关 GPU 服务器（最省电，非 Ceph 客户端）----------

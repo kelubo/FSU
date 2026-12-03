@@ -1207,6 +1207,97 @@ NOTIFY_WECOM_WEBHOOK="https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=..."
 
 `UPS_DRYRUN=1` 演练时，告警标题会带 **`[演练]`** 前缀，避免误以为真的断电了。其余逻辑不变——这也顺带验证了告警链路。
 
+## 与 FSU 监控系统的结合方式
+
+本编排与 FSU 机房动力环境监测系统（`D:/Git/FSU`）是**两套独立系统**，只通过两个明确定义的接口相连，不做代码级融合。
+
+### 为什么分成两套
+
+| | FSU 监控 | UPS 编排（本目录） |
+|---|---|---|
+| 职责 | 持续采集、展示、历史、能效 | 断电时执行关机动作 |
+| 何时用 | 全天 24 小时 | 只在断电时 |
+| 网络依赖 | 需要（入库、查询） | **不需要**（必须离线可用） |
+| 运行位置 | PVE 虚拟机 | 树莓派（由 UPS 供电） |
+| 断电时 | **被优先关闭** | 继续运行 |
+
+**核心判断：断电时谁还活着。** 最需要执行动作的那一刻，FSU 已经不在——所以关机逻辑不能放在 FSU 里。
+
+### 接口一：资产快照（FSU / CMDB → 编排）
+
+编排需要"关哪些机器、按什么顺序关"。这份清单不该手工维护，而由 FSU 定期导出：
+
+```
+CMDB（资产台账）──► FSU（补充机柜位置、点位）──► 每日导出 inventory.json ──► 编排本地副本
+```
+
+**契约文件**：`primary/inventory.example.json`（格式定义）、`primary/ups-inventory.py`（校验与转换工具）
+
+**关键设计**：
+- 编排**只读本地快照**，断电时完全不访问 FSU
+- 快照校验不通过时**回退到配置文件的手工清单**，绝不用坏数据关机
+- 快照过期只警告、不拒绝使用——**关机是最后一道保险，不能因数据可疑就不执行**
+
+节点清单优先级：
+
+```
+资产快照  >  CEPH_AUTO_DISCOVER 自动发现  >  配置文件手写清单
+```
+
+> 为什么快照优先于自动发现：快照里还带着**机柜位置、MON 标记、iDRAC 地址**等自动发现拿不到的信息。若两者冲突会记警告，但 MON 保护仍以实时探测为准（更可靠）。
+
+### 接口二：事件回传（编排 → FSU 告警中心）
+
+```
+编排 ──关键事件──► FSU 告警中心（分级、工单、历史归档）
+     └─同时──────► 企业微信等直推（保底，不依赖 FSU）
+```
+
+**必须是双通道，不能只依赖 FSU**——断电时 FSU 已经挂了，只发它等于没发。
+
+`ups-notify.conf` 里的「通用 Webhook」通道就用于此：POST JSON 给 FSU 的告警接收接口。
+
+### 快照字段速查
+
+| 字段 | 用途 |
+|---|---|
+| `nodes[].shutdown_class` | 决定编排归类：`gpu` / `generic_linux` / `isolated_pve` / `ceph_node` |
+| `nodes[].mon` | 标记 MON 节点，编排会排到最后一批关闭 |
+| `nodes[].ceph_flag_node` | 在哪台机器上执行 `ceph osd set` |
+| `nodes[].bmc` | 隔离 PVE 的 iDRAC 地址（密码不写入快照） |
+| `storage[]` / `recorders[]` | NAS 与 NVR 的关机方式 |
+| `shutdown_plan.commit_point_after` | 不可逆提交点位置（默认第 3 步之后） |
+
+### 使用
+
+```bash
+# 安装工具
+cp primary/ups-inventory.py /usr/local/bin/
+chmod +x /usr/local/bin/ups-inventory.py
+
+# 放置快照
+mkdir -p /var/lib/ups-orchestrator
+cp primary/inventory.example.json /var/lib/ups-orchestrator/inventory.json
+# 按实际机房修改后校验
+ups-inventory.py validate /var/lib/ups-orchestrator/inventory.json
+
+# 查看当前快照内容
+ups-inventory.py show /var/lib/ups-orchestrator/inventory.json
+```
+
+配置文件中启用：
+
+```bash
+INVENTORY_FILE=/var/lib/ups-orchestrator/inventory.json
+INVENTORY_USE=1
+```
+
+### 安全约束
+
+**快照文件不得包含密码。** iDRAC 等凭据用 `auth_ref` 引用 `/etc/ups-secrets/<node>.pass`，由 `export-env` 时读取。
+
+> 编排中的 `INVENTORY_FILE` 与告警的 `NOTIFY_CONF` 必须是不同文件。若相同，加载告警配置会覆盖编排刚读入的节点清单——脚本已加检测，遇到这种情况会**直接报错拒绝加载**。
+
 ## 验证清单
 
 1. `upsc c10ks@localhost` 能读到 `ups.status: OL`、`battery.charge`。

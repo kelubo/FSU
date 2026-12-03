@@ -1,0 +1,194 @@
+{
+  "$schema": "ups-inventory-v1",
+  "meta": {
+    "generated_at": "2026-12-03T08:00:00+08:00",
+    "generator": "fsu",
+    "generator_version": "0.1.0",
+    "site": "主机房",
+    "source": "cmdb+fsu",
+    "expires_hint_days": 7,
+    "notes": "由 FSU 每日导出；编排只读本地副本，断电时不访问 FSU"
+  },
+
+  "site": {
+    "name": "主机房",
+    "location": "B栋3层",
+    "power_path": "市电 → C10KS → 单路输出（无负载分段）"
+  },
+
+  "ups": [
+    {
+      "id": "ups-main",
+      "name": "山特 C10KS",
+      "model": "C10KS(G7)",
+      "capacity_va": 10000,
+      "capacity_w": 9000,
+      "power_factor": 0.9,
+      "nmc_ip": "192.168.1.20",
+      "nut_name": "c10ks@localhost",
+      "output_segments": false,
+      "output_note": "单相接地、端子台单路输出，不支持负载分段",
+      "battery": {
+        "cells": 16,
+        "voltage_per_cell": 12,
+        "capacity_ah": 24,
+        "dc_bus_v": 192,
+        "energy_wh": 4608
+      },
+      "shutdown_policy": {
+        "low_battery_percent": 30,
+        "output_off_delay_s": 10
+      }
+    }
+  ],
+
+  "rooms": [
+    {
+      "id": "room-01",
+      "name": "主机房",
+      "building": "B栋",
+      "floor": "3",
+      "ups_id": "ups-main"
+    }
+  ],
+
+  "racks": [
+    {
+      "id": "rack-A01",
+      "code": "A01",
+      "room_id": "room-01",
+      "height_u": 42,
+      "note": "PVE 集群 A 组"
+    },
+    {
+      "id": "rack-A02",
+      "code": "A02",
+      "room_id": "room-01",
+      "height_u": 42,
+      "note": "GPU 服务器"
+    }
+  ],
+
+  "nodes": [
+    {
+      "id": "pve1",
+      "hostname": "pve1",
+      "mgmt_ip": "192.168.1.11",
+      "role": "pve",
+      "shutdown_class": "ceph_node",
+      "rack_id": "rack-A01",
+      "rack_u": 20,
+      "ups_id": "ups-main",
+      "mon": true,
+      "ceph_flag_node": true,
+      "os": "PVE 8",
+      "notes": "MON 节点，编排会排到最后一批关闭"
+    },
+    {
+      "id": "pve2",
+      "hostname": "pve2",
+      "mgmt_ip": "192.168.1.12",
+      "role": "pve",
+      "shutdown_class": "ceph_node",
+      "rack_id": "rack-A01",
+      "rack_u": 24,
+      "ups_id": "ups-main",
+      "mon": true,
+      "ceph_flag_node": false,
+      "os": "PVE 8",
+      "notes": ""
+    },
+    {
+      "id": "gpu1",
+      "hostname": "gpu1",
+      "mgmt_ip": "192.168.1.31",
+      "role": "gpu",
+      "shutdown_class": "gpu",
+      "rack_id": "rack-A02",
+      "rack_u": 30,
+      "ups_id": "ups-main",
+      "mon": false,
+      "ceph_flag_node": false,
+      "os": "Ubuntu 24.04",
+      "notes": "优先关闭，耗电大头"
+    },
+    {
+      "id": "lnx1",
+      "hostname": "lnx1",
+      "mgmt_ip": "192.168.1.41",
+      "role": "linux",
+      "shutdown_class": "generic_linux",
+      "rack_id": "rack-A01",
+      "rack_u": 10,
+      "ups_id": "ups-main",
+      "mon": false,
+      "ceph_flag_node": false,
+      "os": "Ubuntu 24.04",
+      "notes": ""
+    },
+    {
+      "id": "pve-iso",
+      "hostname": "pve-iso",
+      "mgmt_ip": null,
+      "role": "pve_isolated",
+      "shutdown_class": "isolated_pve",
+      "rack_id": "rack-A02",
+      "rack_u": 4,
+      "ups_id": "ups-main",
+      "mon": false,
+      "ceph_flag_node": false,
+      "os": "PVE 8",
+      "bmc": {
+        "type": "idrac",
+        "address": "192.168.9.21",
+        "user": "root",
+        "auth_ref": "secret://ups/idrac-pve-iso",
+        "comment": "密码不写入本文件；auth_ref 指向 /etc/ups-secrets/ 下的凭据文件"
+      },
+      "notes": "业务网隔离，只能走带外 iDRAC 软关；凭据不落在此文件"
+    }
+  ],
+
+  "storage": [
+    {
+      "id": "nas1",
+      "name": "QNAP NAS",
+      "role": "nas",
+      "ssh_host": "192.168.1.51",
+      "ssh_user": "admin",
+      "rack_id": "rack-A01",
+      "ups_id": "ups-main",
+      "shutdown_cmd": "sudo /sbin/poweroff",
+      "notes": "iSCSI 后端，必须在设 Ceph 标志前退场"
+    }
+  ],
+
+  "recorders": [
+    {
+      "id": "nvr1",
+      "name": "NVR",
+      "role": "nvr",
+      "rack_id": "rack-A01",
+      "ups_id": "ups-main",
+      "shutdown_cmd": "",
+      "notes": "关机命令待按型号确认；留空则跳过并在告警中提示"
+    }
+  ],
+
+  "shutdown_plan": {
+    "comment": "顺序为主文档设计的默认值；编排实际按 shutdown_class 归类执行，此字段供面板与校验使用",
+    "sequence": [
+      { "order": 1, "class": "gpu",           "label": "关闭 GPU / 图形工作站", "abortable": true },
+      { "order": 2, "class": "generic_linux", "label": "关闭普通 Linux 服务器", "abortable": true },
+      { "order": 3, "class": "isolated_pve",  "label": "隔离内网 PVE（iDRAC 软关）", "abortable": true },
+      { "order": 4, "class": "ceph_guests",   "label": "停止主集群 VM / CT", "abortable": false },
+      { "order": 5, "class": "nas",           "label": "关闭 QNAP NAS", "abortable": false },
+      { "order": 6, "class": "ceph_verify",   "label": "验证 ceph -s", "abortable": false },
+      { "order": 7, "class": "ceph_flags",    "label": "设置 6 个 Ceph 标志", "abortable": false },
+      { "order": 8, "class": "ceph_node",     "label": "关闭 PVE 节点（MON 最后）", "abortable": false },
+      { "order": 9, "class": "nvr",           "label": "NVR 优雅关机", "abortable": false },
+      { "order": 10, "class": "ups_output",   "label": "关闭 UPS 总输出", "abortable": false }
+    ],
+    "commit_point_after": 3
+  }
+}
