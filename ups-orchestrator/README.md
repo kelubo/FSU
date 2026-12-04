@@ -697,6 +697,11 @@ ipmitool -I lanplus -H <BMC_IP> -U <user> -P <pass> chassis power status
 
 ## 主机选型：x86 物理机 vs 树莓派
 
+> 📖 **硬件配置、操作系统选择、系统加固见独立文档：[`硬件与系统选型.md`](硬件与系统选型.md)**
+> （含为何不用 ROS2、用什么系统、装完怎么加固成适合断电环境的状态）
+>
+> 本节只回答一个具体问题：**主机要不要自己关**。
+
 两者都满足"独立物理机"要求，区别在**来电自启**：
 
 | | x86 物理机 | 树莓派 |
@@ -796,6 +801,8 @@ ipmitool -I lanplus -H <BMC_IP> -U <user> -P <pass> chassis power status
 | `primary/inventory.example.json` | 参考（新建库时导入） | 快照格式示例：节点、机柜、关机顺序、UPS 参数 |
 | `primary/ups-snmp-check.sh` | 主机 `/usr/local/bin/` | **SNMP 诊断**：网络、161端口、community、RFC1628 OID、NUT 逐项排查 |
 | `上线前清单.md` | — | NMC 配置与部署的分阶段可勾选清单 |
+| `硬件与系统选型.md` | — | 编排主机硬件/系统选型、为何不用 ROS2、系统加固四步 |
+| `primary/ups-host-harden.sh` | 主机 `/usr/local/bin/` | **系统加固**：关无用服务、日志进内存、开看门狗、swap 策略（默认预览） |
 | `dashboard/ups-dashboard.py` | 树莓派 `/opt/ups-dashboard/` | **只读状态面板后端**：SSE 推送 + UPS 指标 + 历史；绝不 SSH 节点 |
 | `dashboard/index.html` | 树莓派 `/opt/ups-dashboard/` | 面板前端：步骤卡片、进度条、横幅、历史回看，自适应手机 |
 | `primary/ups.conf` | 主机 `/etc/nut/` | snmp-ups 轮询 NMC-G2 |
