@@ -14,7 +14,7 @@
 #   sudo ./ups-deploy.sh                    # 部署 + 交互确认
 #   sudo ./ups-deploy.sh --check            # 只检查环境，不安装
 #   sudo ./ups-deploy.sh --yes              # 全自动
-#   sudo ./ups-deploy.sh --hostname ups01   # 顺带设置主机名
+#   sudo ./ups-deploy.sh --hostname fsu-orch01   # 顺带设置主机名
 # ============================================================
 
 set -u
