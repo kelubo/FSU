@@ -99,8 +99,14 @@ LISTEN 0.0.0.0 3493
 - `3493`：NUT 的标准端口（IANA 已注册）
 
 > ⚠️ **安全提醒**：监听 `0.0.0.0` 意味着同网段任何机器都能连 3493。
-> 虽然读取需要账号密码（在 `upsd.users`），但**能连和能读是两件事**。
-> 若只有本机用，改成 `LISTEN 127.0.0.1 3493` 更安全。
+>
+> **特别注意**：NUT 的**只读访问默认不需要认证**（官方手册原文：
+> "Credentials are not currently required for read-only access to NUT"）。
+> 也就是说任何人连上来就能 `upsc` 读出你的负载、电量、型号。
+> 写入和命令（`upsrw` / `upscmd`）才需要账号。
+>
+> 若只有本机用，改成 `LISTEN 127.0.0.1 3493` 更安全；
+> 若非要多机访问，至少靠防火墙限制来源网段。
 
 ### 3.3 `upsd.users` —— 谁能连、能干什么
 
@@ -406,7 +412,7 @@ upsmon 检测到状态变化
 upssched-cb.sh 收到（"orchestrate"）→ 调用编排脚本
 ```
 
-**理解这条链，排错时就知道查哪一环**：
+**理解这条链，排错时就知道查哪一环**（详细排查步骤见 [第 8.2 节](#82-断电不触发的专项排查)）：
 
 | 现象 | 可能断在哪 |
 |---|---|
@@ -416,20 +422,22 @@ upssched-cb.sh 收到（"orchestrate"）→ 调用编排脚本
 
 ### 6.3 手动测试通知链
 
-不用真断电，可以手工模拟：
+不用真断电，可以手工模拟。
+
+**注意**：`upssched` **没有 `-c` 这种指定事件的选项**。它靠**环境变量 `UPSNAME` 和 `NOTIFYTYPE`** 判断发生了什么——这两个变量平时由 upsmon 传进来，手动测试时要自己设：
 
 ```bash
-# 模拟 ONBATT 事件，直接调 upssched
-/usr/sbin/upssched -c "ONBATT"
+# 模拟 ONBATT 事件
+sudo env UPSNAME=c10ks NOTIFYTYPE=ONBATT /usr/sbin/upssched
 
-# 观察 upssched 是否启动了计时器
-tail -f /var/log/syslog | grep upssched
+# 查看当前有哪些计时器在跑
+sudo /usr/sbin/upssched -l
 
 # 也可以直接测 CMDSCRIPT（跳过计时）
-/usr/bin/upssched-cb orchestrate
+sudo UPS_DRYRUN=1 /usr/bin/upssched-cb orchestrate
 ```
 
-> ⚠️ **后者会真的触发关机脚本**。请配合 `UPS_DRYRUN=1` 使用。
+> ⚠️ **最后一条会真的触发关机脚本**。必须配合 `UPS_DRYRUN=1` 使用。
 
 ---
 
@@ -474,18 +482,279 @@ systemctl list-units 'nut-*'                      # 列出所有 NUT 单元
 sudo upsdrvctl -D start c10ks                     # 调试模式启动，看详细日志
 ```
 
-### 7.4 自检常见问题
+## 八、排错（故障现象 → 定位 → 解决）
 
-| 症状 | 检查命令 | 常见原因 |
+> 这张表覆盖本项目 90% 会遇到的问题。**先按"现象"找到行，再照"先查这个"往下走。**
+
+| 现象 | 先查这个 | 最可能的原因 |
 |---|---|---|
-| `upsc` 报 `Data stale` | `systemctl status nut-driver@c10ks` | 驱动挂了 |
-| `upsc` 报 `Connection refused` | `systemctl status nut-server` | `upsd` 没起 |
-| `upsc` 报 `Access denied` | 看 `upsd.users` | 账号密码不对 |
-| 读不到值但驱动在跑 | `upsdrvctl -D start c10ks` | 多半是 `ups.conf` 的 port/community 错 |
+| `upsc` 报 **Data stale** | `systemctl status nut-driver@c10ks` | 驱动挂了，或与 NMC 的连接断了 |
+| `upsc` 报 **Connection refused** | `systemctl status nut-server` | `upsd` 没起，或 `LISTEN` 地址不对 |
+| `upsc` 报 **Access denied** | `cat /etc/nut/upsd.users` | 账号密码不匹配，或权限不足 |
+| `upsc` 报 **Driver not connected** | `upsdrvctl -D start c10ks` | 驱动启动失败，看详细报错 |
+| `upsc` 什么都读不到但没报错 | `upsc -l` | UPS 名称写错了 |
+| **驱动在跑但变量为空** | `ups.conf` 的 port / community | 连不上 NMC，见下节 |
+| **断电了但没触发任何动作** | `upssched.conf` 的 AT 规则 | 规则没写对，或计时器没启动 |
+| **300 秒到了但脚本没跑** | `upssched-cb.sh` 的 case 分支 | 计时器名字对不上 |
+| **脚本跑了但没关机** | 编排日志 `/var/log/ups-shutdown.log` | SSH 连不上，或节点清单为空 |
+| **告警一条都没收到** | `/var/lib/ups-notify/notify.log` | 通道没启用，或 Webhook 错 |
+| **来电后设备没自启** | 见 README「自启双保险」 | AC Recovery 未设，或输出没真断 |
 
 ---
 
-## 八、NUT 不管的事（本项目要自己做的）
+### 8.1 分层排查：NUT 的四段，逐段确认
+
+**排错的核心是"定位断在哪一段"**，而不是到处乱试。按数据流顺序往下走：
+
+```
+① 驱动 ←→ NMC      ② 驱动 ←→ upsd      ③ upsd ←→ upsmon      ④ upsmon → 脚本
+```
+
+**第 ① 段：驱动能否连上 NMC**
+
+```bash
+# 1) 先确认网络
+ping -c 2 192.168.1.240              # 若不通，见下面"ICMP 不通"说明
+
+# 2) 再确认 SNMP 能读（绕过 NUT，直接测）
+snmpget -v2c -c <community> 192.168.1.240 1.3.6.1.2.1.33.1.4.1.0
+#    期望：INTEGER: 3   （3 = 市电正常）
+
+# 3) 最后看驱动
+sudo upsdrvctl -D start c10ks        # -D 是调试模式，会打印每次通信
+```
+
+> 💡 **`ping` 不通不代表设备挂了**。很多 NMC 默认禁 ICMP，
+> 用 `snmpget` 或 `curl -k https://192.168.1.240` 交叉验证。
+
+**第 ② 段：驱动能否供数给 upsd**
+
+```bash
+systemctl status nut-driver@c10ks
+journalctl -u nut-driver@c10ks -n 50 --no-pager
+# 正常应有 "Startup successful" 和周期性 "UPS ... : OL"
+```
+
+**第 ③ 段：upsd 能否对外供数**
+
+```bash
+systemctl status nut-server
+ss -lntp | grep 3493                 # 确认端口在监听
+upsc c10ks@localhost                 # 能读出来说明这段通了
+```
+
+**第 ④ 段：upsmon 是否在监控**
+
+```bash
+systemctl status nut-monitor
+journalctl -u nut-monitor -n 50 --no-pager
+# 正常应有 "UPS c10ks@localhost on line power"
+# 断线会看到 "Communications with UPS lost"
+```
+
+**用 `upsc -l` 和 `upsc -c` 交叉验证**：
+
+```bash
+upsc -l                       # 列出本机 upsd 知道的 UPS
+upsc -c c10ks@localhost       # 列出客户端（应该看到 upsmon 连着的记录）
+```
+
+**若 `upsc -c` 里没有 `upsmon`，说明 upsmon 根本没连上**——问题在 `upsmon.conf` 的 `MONITOR` 行或 `upsd.users` 的账号。
+
+---
+
+### 8.2 断电不触发的专项排查
+
+这是最要紧的场景，**必须单独排查，不能等真断电才发现**。
+
+**第一步：确认状态确实变了**
+
+```bash
+# 拔市电后立刻观察，应该从 OL 变 OB
+watch -n1 'upsc c10ks@localhost ups.status'
+```
+
+若状态不变 → 问题在第 ① 段（SNMP 没读到），不是 NUT 的错。
+
+**第二步：确认 upsmon 收到了事件**
+
+```bash
+journalctl -u nut-monitor -f
+# 断电瞬间应出现：
+#   "UPS c10ks@localhost on battery"
+#   "Executing automatic power-fail shutdown" ← 若是 LOWBATT
+```
+
+若日志里**没有 on battery**，说明 `upsmon.conf` 的 `NOTIFYFLAG ONBATT` 漏了：
+
+```ini
+NOTIFYFLAG ONBATT SYSLOG+EXEC      # 必须有 EXEC，否则只记日志不触发
+```
+
+**第三步：确认 upssched 启动了计时器**
+
+```bash
+journalctl -f | grep -i upssched
+# 应看到类似 "Starting timer orchestrate"
+# 也可以直接看管道文件是否存在
+ls -l /run/nut/upssched.pipe
+```
+
+若没启动 → 检查 `upssched.conf` 的 `AT ONBATT * START-TIMER ...` 那行，**注意 `AT` 后面的事件名必须和 upsmon 发的一致**。
+
+**第四步：确认 CMDSCRIPT 被调用**
+
+```bash
+# 在 upssched-cb.sh 开头加一行调试（临时）
+echo "$(date '+%F %T') got: $*" >> /tmp/upssched-debug.log
+```
+
+若 `got: orchestrate` 出现了但没关机 → 问题在编排脚本本身。
+
+**第五步：确认编排脚本能跑**
+
+```bash
+# 直接用演练模式跑一遍，绕开 NUT
+sudo UPS_DRYRUN=1 /usr/local/bin/ups-orchestrated-shutdown
+```
+
+**这五步走完，一定能在某一环找到断点。** 不要跳过任何一步。
+
+---
+
+### 8.3 手动模拟事件（不用真断电）
+
+**最实用的排错手段**：不用拔电，直接构造事件。
+
+```bash
+# 模拟 ONBATT，触发计时器
+# 注意：upssched 没有 -c 选项，它读环境变量 UPSNAME 和 NOTIFYTYPE
+sudo env UPSNAME=c10ks NOTIFYTYPE=ONBATT /usr/sbin/upssched
+journalctl -f | grep upssched        # 观察是否启动计时器
+
+# 看当前有哪些计时器在跑（这个参数是真的）
+sudo /usr/sbin/upssched -l
+# 输出：NAME<TAB>超时绝对时间<TAB>剩余秒数<TAB>事件类型<TAB>UPS名
+
+# 模拟来电，取消计时
+sudo env UPSNAME=c10ks NOTIFYTYPE=ONLINE /usr/sbin/upssched
+
+# 跳过计时器，直接测 CMDSCRIPT（⚠️ 会真的触发编排）
+sudo UPS_DRYRUN=1 /usr/bin/upssched-cb orchestrate
+```
+
+> 💡 **`upssched -l` 是排错利器**：断电后如果计时器没起来，
+> 用它一看就知道是"upssched 根本没收到事件"还是"收到了但规则没匹配上"。
+>
+> 输出字段（TAB 分隔）：`NAME` / `TIMEOUT_ABS`（超时的绝对时间）/ `TIMEOUT_REL`（剩余秒数）/ `NOTIFYTYPE` / `UPSNAME` / `NOTIFYMSG`。
+
+> ⚠️ **最后一条 `upssched-cb orchestrate` 会真的调用编排脚本**。
+> 必须加 `UPS_DRYRUN=1`，否则可能真的开始关机器。
+
+**推荐做法**：把 `upssched.conf` 的 `300` 临时改成 `10`，拔电测试 10 秒后就触发，测完改回来。
+**改之前先在文件里加一行注释提醒自己**，否则很容易忘了改回去。
+
+---
+
+### 8.4 日志在哪看
+
+| 日志 | 命令 | 看什么 |
+|---|---|---|
+| 驱动 | `journalctl -u nut-driver@c10ks -f` | 与 NMC 的通信 |
+| upsd | `journalctl -u nut-server -f` | 客户端连接、认证失败 |
+| upsmon | `journalctl -u nut-monitor -f` | **状态变化事件** |
+| upssched | `journalctl \| grep upssched` | 计时器启动/取消 |
+| 编排 | `tail -f /var/log/ups-shutdown.log` | 每一步执行情况 |
+| 告警 | `tail -f /var/lib/ups-notify/notify.log` | 发送成功/失败/落盘 |
+| 会话状态 | `cat /run/ups-state.json` | 编排当前进行到哪一步 |
+
+**统一看全部**：
+
+```bash
+journalctl -u 'nut-*' -f --no-pager
+```
+
+---
+
+### 8.5 常见坑（踩过才知道的）
+
+**① `ups.status` 是多标志，不能用等值比较**
+
+```bash
+# ✗ 会漏：实际值可能是 "OB DISCHRG"
+[ "$status" = "OB" ]
+
+# ✓ 正确
+case "$status" in *OB*) ... ;; esac
+```
+
+**② `MONITOR` 行最后的数字不是 UPS 型号**
+
+```
+MONITOR c10ks@localhost 1 upsmon <密码> primary
+                       ↑
+              这台机器有几路电源接在这台 UPS 上
+```
+
+设成 `2` 但实际只接了 1 路 → **NUT 认为还有一路没断，迟迟不触发关机**。
+
+**③ 改了 `upsd.users` 必须重启 upsd**
+
+```bash
+sudo systemctl restart nut-server
+```
+
+**NUT 不会热加载这个文件**。改了不重启，等于没改。
+
+**④ 密码含特殊字符要加引号**
+
+```ini
+[upsmon]
+    password = "p@ss#word!$"     # 有 $ # 空格等，必须引号
+```
+
+**⑤ `nut-driver` 是按 UPS 名实例化的**
+
+```bash
+systemctl restart nut-driver@c10ks    # 对
+systemctl restart nut-driver          # 错，没有这个单元
+```
+
+**改 `ups.conf` 里的 UPS 名称后，服务名也要跟着改。**
+
+**⑥ 演练和真实运行的日志会长在一起**
+
+编排日志同一份，靠每行的时间戳区分。**演练前先记下当前时间**，方便事后定位。
+
+**⑦ 快速试运行，别等 300 秒**
+
+调试期间把 `upssched.conf` 改成：
+
+```ini
+AT ONBATT * START-TIMER orchestrate 10     # 10 秒就触发
+```
+
+**调完记得改回 300。** 建议在文件里加注释提醒自己。
+
+---
+
+### 8.6 一键体检
+
+本项目自带两个诊断脚本，**优先跑这两个，比人工查快**：
+
+```bash
+# SNMP 连通性（网络 → 161端口 → community → OID → NUT）
+sudo /usr/local/bin/ups-snmp-check.sh
+
+# 主机加固状态（SD卡、无用服务、日志、看门狗、时间同步）
+sudo /usr/local/bin/ups-host-harden.sh --check
+```
+
+**`ups-snmp-check.sh` 会直接告诉你卡在哪一步**，不用自己逐段试。
+
+---
+
+## 九、NUT 不管的事（本项目要自己做的）
 
 理解了 NUT 的能力边界，就知道哪些必须自己写：
 
@@ -508,7 +777,7 @@ sudo upsdrvctl -D start c10ks                     # 调试模式启动，看详�
 
 ---
 
-## 九、学习路径建议
+## 十、学习路径建议
 
 按这个顺序看，每一步都动手验证一次：
 
@@ -526,7 +795,7 @@ sudo upsdrvctl -D start c10ks                     # 调试模式启动，看详�
 
 ---
 
-## 十、参考资料
+## 十一、参考资料
 
 | 内容 | 地址 |
 |---|---|
