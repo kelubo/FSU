@@ -802,7 +802,9 @@ ipmitool -I lanplus -H <BMC_IP> -U <user> -P <pass> chassis power status
 | `primary/ups-snmp-check.sh` | 主机 `/usr/local/bin/` | **SNMP 诊断**：网络、161端口、community、RFC1628 OID、NUT 逐项排查 |
 | `上线前清单.md` | — | NMC 配置与部署的分阶段可勾选清单 |
 | `硬件与系统选型.md` | — | 编排主机硬件/系统选型、为何不用 ROS2、系统加固四步 |
-| `NUT学习笔记.md` | — | **NUT 入门**：四进程架构、五个配置逐行讲解、状态与变量、通知机制、常用命令 |
+| `NUT学习笔记.md` | — | **NUT 入门**：四进程架构、五个配置逐行讲解、状态、通知机制、常用命令、**排错** |
+| `测试环境说明.md` | — | **临时虚拟机测试**：Ubuntu 26.04、IP 会变但 UPS 固定、与正式环境差异 |
+| `primary/ups-deploy.sh` | 源码目录 | **一键部署**：装依赖、注入 NMC IP、生成 NUT 配置、启动验证（幂等） |
 | `primary/ups-host-harden.sh` | 主机 `/usr/local/bin/` | **系统加固**：关无用服务、日志进内存、开看门狗、swap 策略（默认预览） |
 | `dashboard/ups-dashboard.py` | 树莓派 `/opt/ups-dashboard/` | **只读状态面板后端**：SSE 推送 + UPS 指标 + 历史；绝不 SSH 节点 |
 | `dashboard/index.html` | 树莓派 `/opt/ups-dashboard/` | 面板前端：步骤卡片、进度条、横幅、历史回看，自适应手机 |
