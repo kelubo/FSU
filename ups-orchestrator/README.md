@@ -794,6 +794,8 @@ ipmitool -I lanplus -H <BMC_IP> -U <user> -P <pass> chassis power status
 | `primary/ups-heartbeat.{service,timer}` | 主机 `/etc/systemd/system/` | 心跳定时器（每天 8:00，`Persistent=true` 断电后补跑） |
 | `primary/ups-inventory.py` | 主机 `/usr/local/bin/` | **资产快照工具**：init/import/export-json/validate/show/export-env，支持 SQLite 与 JSON |
 | `primary/inventory.example.json` | 参考（新建库时导入） | 快照格式示例：节点、机柜、关机顺序、UPS 参数 |
+| `primary/ups-snmp-check.sh` | 主机 `/usr/local/bin/` | **SNMP 诊断**：网络、161端口、community、RFC1628 OID、NUT 逐项排查 |
+| `上线前清单.md` | — | NMC 配置与部署的分阶段可勾选清单 |
 | `dashboard/ups-dashboard.py` | 树莓派 `/opt/ups-dashboard/` | **只读状态面板后端**：SSE 推送 + UPS 指标 + 历史；绝不 SSH 节点 |
 | `dashboard/index.html` | 树莓派 `/opt/ups-dashboard/` | 面板前端：步骤卡片、进度条、横幅、历史回看，自适应手机 |
 | `primary/ups.conf` | 主机 `/etc/nut/` | snmp-ups 轮询 NMC-G2 |
