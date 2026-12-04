@@ -1,4 +1,4 @@
-# UPS 断电有序关机方案（山特 C10KS + NMC-G2，Ceph 友好版）
+# UPS 断电有序关机方案
 
 一拖多：一台**非 Ceph 成员的独立 Linux 物理机**作 NUT 主机，通过 SNMP 读 UPS 的 NMC-G2 状态；断电后启动计时器，倒计时内来电则取消，到点仍未来电则由主机通过 SSH 编排所有节点有序关机。
 
@@ -802,6 +802,7 @@ ipmitool -I lanplus -H <BMC_IP> -U <user> -P <pass> chassis power status
 | `primary/ups-snmp-check.sh` | 主机 `/usr/local/bin/` | **SNMP 诊断**：网络、161端口、community、RFC1628 OID、NUT 逐项排查 |
 | `上线前清单.md` | — | NMC 配置与部署的分阶段可勾选清单 |
 | `硬件与系统选型.md` | — | 编排主机硬件/系统选型、为何不用 ROS2、系统加固四步 |
+| `NUT学习笔记.md` | — | **NUT 入门**：四进程架构、五个配置逐行讲解、状态与变量、通知机制、常用命令 |
 | `primary/ups-host-harden.sh` | 主机 `/usr/local/bin/` | **系统加固**：关无用服务、日志进内存、开看门狗、swap 策略（默认预览） |
 | `dashboard/ups-dashboard.py` | 树莓派 `/opt/ups-dashboard/` | **只读状态面板后端**：SSE 推送 + UPS 指标 + 历史；绝不 SSH 节点 |
 | `dashboard/index.html` | 树莓派 `/opt/ups-dashboard/` | 面板前端：步骤卡片、进度条、横幅、历史回看，自适应手机 |
