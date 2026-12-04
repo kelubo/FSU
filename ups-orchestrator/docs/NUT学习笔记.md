@@ -305,7 +305,7 @@ NUT 只负责「感知 + 通知」
 **NUT 在这套方案里的职责被压缩到了最小**：读状态、发通知。
 **它不做任何"决定"，所有决策都在你的脚本里。**
 
-> 📖 详细原理见 README「核心设计：为什么不用 FSD」，依据 Proxmox 官方文档
+> 📖 详细原理见 [`../README.md`](../README.md)「核心设计：为什么不用 FSD」，依据 Proxmox 官方文档
 > `pveceph.adoc` 的「Shutdown PVE + Ceph HCI cluster」章节。
 
 ---
@@ -498,7 +498,7 @@ sudo upsdrvctl -D start c10ks                     # 调试模式启动，看详�
 | **300 秒到了但脚本没跑** | `upssched-cb.sh` 的 case 分支 | 计时器名字对不上 |
 | **脚本跑了但没关机** | 编排日志 `/var/log/ups-shutdown.log` | SSH 连不上，或节点清单为空 |
 | **告警一条都没收到** | `/var/lib/ups-notify/notify.log` | 通道没启用，或 Webhook 错 |
-| **来电后设备没自启** | 见 README「自启双保险」 | AC Recovery 未设，或输出没真断 |
+| **来电后设备没自启** | 见 [`../README.md`](../README.md)「自启双保险」 | AC Recovery 未设，或输出没真断 |
 
 ---
 
