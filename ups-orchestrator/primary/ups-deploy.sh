@@ -203,7 +203,8 @@ mkdir -p "$NUT_DIR"
 
 UPS_SEC="${UPS_NAME%@*}"          # c10ks@localhost → c10ks
 NMC_PORT="${NMC_IP:-<NMC_IP>}"
-COMMUNITY="${SNMP_RW_COMMUNITY:-<community>}"
+# ups.conf 只需只读团体名；旧配置只有 SNMP_RW_COMMUNITY 时兼容沿用
+COMMUNITY="${SNMP_RO_COMMUNITY:-${SNMP_RW_COMMUNITY:-<community>}}"
 
 # --- ups.conf：从模板生成，替换 port 与 community ---
 if [ -f "$NUT_DIR/ups.conf" ] && [ "$FORCE_CONF" -eq 0 ]; then
@@ -373,6 +374,11 @@ ok "$SECRET_DIR 就绪（放 iDRAC 密码等）"
 hdr "9. 启动服务"
 
 if confirm "现在启动 NUT 服务？"; then
+  # 驱动必须显式实例化：Debian/Ubuntu 的 nut-server 不会自动拉起 nut-driver@c10ks
+  # （2026-12-08 fsu-orch01 手工部署实测：只 restart nut-server 时 upsc 报 Driver not connected）
+  systemctl enable --now "nut-driver@$UPS_SEC" >/dev/null 2>&1 \
+    && ok "nut-driver@$UPS_SEC 已启用" \
+    || { bad "nut-driver@$UPS_SEC 启动失败"; FAIL=$((FAIL+1)); }
   systemctl enable nut-server nut-monitor >/dev/null 2>&1
   systemctl restart nut-server >/dev/null 2>&1
   sleep 2
@@ -410,7 +416,9 @@ if command -v upsc >/dev/null 2>&1; then
       | sed 's/^/      /'
   else
     bad "读不到 UPS（upsc $UPS_SEC 失败）"
-    info "原因通常是：NMC IP 错、community 不符、NMC 未配 SNMP 白名单"
+    info "按此顺序排查：① 驱动是否在跑：systemctl status nut-driver@$UPS_SEC"
+    info "  ② 驱动包是否装了：dpkg -L nut-snmp（缺则 apt install nut-snmp）"
+    info "  ③ NMC IP / community / 白名单：sudo $BIN_DIR/ups-snmp-check.sh"
     info "排查：sudo $BIN_DIR/ups-snmp-check.sh"
     FAIL=$((FAIL+1))
   fi
@@ -428,7 +436,7 @@ cat <<EOF
 
  ${B}接下来${N}
    1) 填配置（若还没填）：
-        sudo nano $CONF_MAIN        # NMC_IP、SNMP_RW_COMMUNITY
+        sudo nano $CONF_MAIN        # NMC_IP、SNMP_RO_COMMUNITY（关 UPS 输出另需 SNMP_RW_COMMUNITY）
         sudo nano $CONF_NOTIFY      # Webhook 地址
       改完 NMC_IP 后重跑本脚本即可同步到 ups.conf
 
