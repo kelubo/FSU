@@ -103,9 +103,14 @@ DRYRUN="${UPS_DRYRUN:-0}"
 export UPS_RUN_MODE
 [ "$DRYRUN" -eq 1 ] && UPS_RUN_MODE="drill" || UPS_RUN_MODE="shutdown"
 
+# 状态模块未部署时 UPS_RUN_ID 也不存在，但下面告警去重键会引用它。
+# 脚本开了 set -u，未定义变量会直接崩，这里给个兜底值。
+UPS_RUN_ID="${UPS_RUN_ID:-manual}"
+
 # 状态上报模块（不存在时静默降级，不影响关机）
 # 可用 UPS_STATE_LIB 覆盖路径，便于演练与测试
 STATE_LIB="${UPS_STATE_LIB:-/usr/local/bin/ups-state.sh}"
+STATE_TIMING_FILE="${STATE_TIMING_FILE:-/var/lib/ups-dashboard/timings.json}"
 [ -r "$STATE_LIB" ] && . "$STATE_LIB"
 
 # 告警通知模块（不存在时静默降级；告警是附加能力，绝不能影响关机）
@@ -196,6 +201,10 @@ schedule_ups_output_off(){
 
 # 检查市电是否恢复；返回 0 表示已恢复
 power_restored(){
+  # 演练模式：真实市电必然是在线的（否则就是真断电了）。
+  # 若照实返回 OL，第 222 行二次确认会直接 exit 0，演练永远跑不起来。
+  # 演练的目的是模拟"断电已发生"，因此这里始终视为"市电未恢复"。
+  [ "$DRYRUN" -eq 1 ] && return 1
   local st
   st=$(upsc "$UPS_NAME" ups.status 2>/dev/null || echo "UNKNOWN")
   case "$st" in
