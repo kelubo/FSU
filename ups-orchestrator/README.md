@@ -304,34 +304,44 @@ NMC-G2 手册 2.5.3「停电关机」、2.4.3「关机排程」提供此功能�
 
 ### 编排末尾主动关 UPS 输出（含网络设备）
 
-RFC1628 标准 MIB 的 `upsControl` 组提供“关输出 + 预约开机”能力，NMC-G2 支持标准 MIB；脚本已内置此逻辑（`UPS_OUTPUT_OFF=1` 默认开启）。四个写对象：
+**用山特私有 EPPC-MIB，不用 RFC1628 标准 MIB。**（2026-12-08 实测结论）
 
-| OID（前缀 `.1.3.6.1.2.1.33.1.8.`） | 对象 | 脚本设值 | 作用 |
-|---|---|---|---|
-| `.1.0` | `upsShutdownType` | `1`（output） | 只关输出，UPS 系统与 NMC 保持在线 |
-| `.3.0` | `upsStartupAfterDelay` | `0` | 预约开机；标准规定市电故障期间到期时须等来电才启动 |
-| `.5.0` | `upsAutoRestart` | `1`（on） | 因断电或电池耗尽关机后自动重启 |
-| `.2.0` | `upsShutdownAfterDelay` | `UPS_OUTPUT_DELAY` | 最后一步触发倒计时；设 `-1` 可取消 |
+这台 C10KS + NMC-G2 写标准控制组 `1.3.6.1.2.1.33.1.8.x` **返回 `genError`**——
+agent 只实现了标准 MIB 的状态读取，SET 不落地。控制功能在山特私有 **EPPC-MIB**
+（企业号 935）里，脚本已按此实现（`UPS_OUTPUT_OFF=1` 默认开启）。
 
-**顺序不可乱**：先把“关完以后怎么开”安排好，最后一步才写 `upsShutdownAfterDelay`。顺序反了，UPS 一断电，后续 SNMP 命令就发不出去了。脚本实际分四次 `snmpset` 调用，任一步失败只记警告，不影响前面已完成的服务器关机。
+| OID（前缀 `1.3.6.1.4.1.935.10.1.1.8.`） | 对象 | 权限 | 脚本设值 | 作用 |
+|---|---|---|---|---|
+| `.1.0` | `upsEControlOutputOffDelay` | r/w | `UPS_OUTPUT_DELAY` | 关输出延迟（秒） |
+| `.2.0` | `upsEControlOutputOnDelay` | r/w | `0` | 来电后立即恢复输出（有效范围 10–3600） |
+| `.3.0` | `upsEControlOutputOnOffControl` | r/w | `1`（关输出） | **触发**关机序列；`2`=取消，`3`=先关后开 |
+| `.7.0` | `upsESystemMasterOffDelay` | r/o | — | 剩余秒数，`-1` 表示无待处理关机 |
+
+**★ 实例号必须用 `.0`**：这几个对象是**标量**（MIB 里没有 `upsEControlTable`、没有
+`INDEX`/`SEQUENCE`）。写成 `.1` 会得到 `No Such Object`，极易误判成"设备不支持控制"——
+本项目就为此多绕了两轮排查。
+
+**顺序不可乱**：MIB 原文要求先设延迟 `.8.1.0`，再写 `.8.3.0=1` 触发，延迟才生效；
+反了则触发时的延迟是 NMC 里的旧值。触发后 UPS 断电，后续 SNMP 命令就发不出去了。
+
+**写 `.8.3.0` 后回读会变成 `4`（none）**，这是正常现象——它是动作触发器，
+执行完自动复位，不像 `upsShutdownType` 那种持久配置项。判据是 `snmpset` 的回显值。
 
 **代码逐行解析**
 
-OID 前缀 `.1.3.6.1.2.1.33.1.8` 的含义：`1.3.6.1` 是 ISO 标准树，`.2` = mgmt，`.1` = mib-2，`.33` = UPS-MIB（RFC1628），`.1` = upsObjects，`.8` = **upsControl**（控制组）；末尾 `.0` 是标量实例的固定写法。
-
 | 代码 | 含义 |
 |---|---|
-| `local base=".1.3.6.1.2.1.33.1.8"` | 定义 OID 公共前缀，后面拼接具体对象 |
+| `local base="1.3.6.1.4.1.935.10.1.1.8"` | OID 前缀：`.935` = 山特企业号，`.10` = device，`.10.1.1` = upsE，`.8` = upsEControl |
 | `command -v snmpset ... \|\| return 1` | 检查 `snmp` 包是否安装；没装就跳过，不阻断整机关机 |
-| `snmpset -v2c -c "$SNMP_RW_COMMUNITY" "$NMC_IP" OID i 值` | 向 NMC 写入一个整数（`i` = INTEGER 类型）；`-v2c` 为 SNMP 版本，需读写 community |
-| `.1.0 i 1` | `upsShutdownType = output(1)`：只关输出，不关整个 UPS 系统，NMC 保持在线 |
-| `.3.0 i 0` | `upsStartupAfterDelay = 0`：预约开机；RFC1628 规定市电故障期间到期时须等来电才启动 |
-| `.5.0 i 1` | `upsAutoRestart = on(1)`：因断电或电池耗尽关机后，来电自动重启 |
-| `.2.0 i "$1"` | `upsShutdownAfterDelay = N`：`$1` 是传入的 `UPS_OUTPUT_DELAY`，到点关输出，**这一步才真正触发** |
-| `>> "$LOG" 2>&1 \|\| { log ...; return 1; }` | 写日志；任一步失败记警告并退出函数，但不阻断已完成的服务器关机 |
-| `log "已预约..."` | 记录成功，便于事后从日志核对 |
+| `snmpset -v2c -c "$SNMP_RW_COMMUNITY" "$NMC_IP" OID i 值` | 向 NMC 写入整数（`i` = INTEGER）；需读写 community |
+| `.1.0 i "$delay"` | 先设关输出延迟；MIB 原文要求延迟先于触发设置 |
+| `.2.0 i 0` | 来电后立即上电；写 0 而非跳过，避免 NMC 残留旧的延迟值 |
+| `.3.0 i 1` | `upsEOutputOff(1)`：启动关机序列，**这一步才真正触发** |
+| `snmpget ... .7.0` | 验证倒计时真的起来了：正整数=进行中，`-1`=没启动，需告警 |
+| `>> "$LOG" 2>&1 \|\| { log ...; return 1; }` | 写日志；关键步失败退出函数，但不阻断已完成的服务器关机 |
 
-`upsStartupAfterDelay=0` 与 `upsAutoRestart=1` 看似重复，实则管不同场景：前者是显式预约的一次性开机动作，后者是被动停机后的恢复策略，二者互为冗余。
+**取消方式**：`snmpset ... .8.3.0 i 2`（`upsEOutputOffCancel`）。注意 MIB 原文提示，
+取消可能影响卡片自身的下电序列，不要与别的关机流程混用。
 
 ### NMC-G2 其他可用能力（本方案之外，建议启用）
 
@@ -374,7 +384,7 @@ NMC-G2 的能力远不止"读状态 + 关输出"。以下三项对本方案有�
 
 手册 2.3.2：电池健康分**通过 / 警告 / 失败 / 未知**四档，另有「电池更换通知」开关、「低电量警告阈值」（百分比或剩余秒数）、「UPS 重启阈值」（安全重启所需电量百分比）。
 
-**核对要点**：NMC 的「UPS 重启阈值」应与我们脚本里的 `upsAutoRestart=1` + 低电量 30% 策略一致——若 NMC 设为 30% 但重启阈值要求更高（如 40%），可能出现"关了输出但因电量不足迟迟不恢复"的情况，需实测确认。
+**核对要点**：NMC 的「UPS 重启阈值」应与我们脚本里 `upsEControlOutputOnDelay=0` + 低电量 30% 策略一致——若 NMC 设为 30% 但重启阈值要求更高（如 40%），可能出现"关了输出但因电量不足迟迟不恢复"的情况，需实测确认。
 
 #### 其他次要能力
 
@@ -539,14 +549,24 @@ flowchart TD
 
 > ⚠️ **NAS 的同类盲区**：上述"同批上电"成立的前提是 UPS 输出真的断过——加电这个动作让 QTS 从冷启动引导。但若关机走的是 SSH `/sbin/poweroff`、而 UPS 输出**始终未断**（市电闪断后恢复、提交点前中止、SNMP 关输出失败），NAS 就停在关机态，仅靠供电恢复不会自己开机，与服务器 AC Recovery 的盲区同源。补救办法：① 关机后由常驻树莓派发 WoL 唤醒（需 QNAP 开启 Wake-on-LAN）；② 或改用 QNAP 原生 SNMP UPS 联动做关机、由它自行管理来电开机（但独立计时难与编排对齐，见待确认清单）；③ 或最坏情况人工按电源键。此点依赖 NAS 型号/QTS 的 WoL 支持，已列入待确认清单。
 
-部署前先探测 NMC-G2 是否开放了写对象（只读 community 无权写）：
+部署前先探测 NMC-G2 是否开放了写对象（只读 community 无权写）。
+
+> **注意用 `.0` 实例号**：EPPC 控制对象是标量，写成 `.1` 会报 `No Such Object`，
+> 让人误以为设备不支持控制（本项目就为此多排查了两轮）。
 
 ```bash
-snmpset -v2c -c <RW社区> <NMC_IP> .1.3.6.1.2.1.33.1.8.1.0 i 1
-snmpget -v2c -c <RW社区> <NMC_IP> .1.3.6.1.2.1.33.1.8.5.0
+# 安全测写：写 2 = 取消关机序列，不会断电（写 1=关输出、3=Sleep 会真断电）
+snmpset -v2c -c <RW社区> <NMC_IP> 1.3.6.1.4.1.935.10.1.1.8.3.0 i 2
+snmpget -v2c -c <RW社区> <NMC_IP> 1.3.6.1.4.1.935.10.1.1.8.3.0
 ```
 
-第一条设 `upsShutdownType=output` 是安全的（仅定义后续动作类型，不触发关机）。若报 `noSuchObject` 或权限错误，说明未实现 RFC1628 控制组，把脚本的 `UPS_OUTPUT_OFF` 改为 `0`，退回用 NMC Web 的「关机排程」设“UPS 关闭 + 来电恢复输出”。RW community 仅限内网使用，不要用 `public` / `private` 这类默认值。
+**判读**：`snmpset` 回显 `INTEGER: 2` 即写权限正常（回读会变成 `4`，属正常复位）；
+报 `No Such Object` 先检查实例号是不是写成了 `.1`（应为 `.0`）；
+只有 `.0` 能读、写入报 `notWritable`，才是真的只读。
+走不通时把脚本的 `UPS_OUTPUT_OFF` 改为 `0`，退回 NMC Web 的「关机排程」设“UPS 关闭 + 来电恢复输出”。
+
+RW community 仅限内网使用。**本项目决策沿用默认 `private`**（管理网隔离已满足前提），
+风险边界与升级触发条件见「已知风险」章。
 
 **来电自启链路**：市电恢复 → NMC 的 `upsAutoRestart` 自动开输出 → 网络设备、树莓派、**QNAP NAS 与服务器硬件同一批上电**（NAS 加电后 QTS 自行引导）；服务器硬件上电分两种——**UPS 输出曾断开**则靠 BIOS AC Recovery 自启，**输出未断**则由始终在线的树莓派经 iDRAC/IPMI 发 `power on`（PVE 节点有 MON 的先起）→ Ceph 服务就绪 → 各节点 `wait-ceph-ready` 反序清 6 标志 → **尽力等 iSCSI 就绪（软等待，超时放行；NAS 已同批上电，通常已就绪）** → **按各 VM 配置走三条启动路径**。全程无需人工介入，也不存在"树莓派先醒但网络不通"的窗口。
 
@@ -839,7 +859,7 @@ ipmitool -I lanplus -H <BMC_IP> -U <user> -P <pass> chassis power status
 1. 登录 Web 界面，确认 SNMP 已启用、community 改为强 community；另建一个 **RW community** 供 `snmpset` 关输出使用（不要用 `public` / `private`）。
 2. 配置「停电关机」策略：低于电池容量 **30%** 时执行「UPS 关闭」，作为编排失败时的兜底（详见「断电终态与电池保护」）。
 3. 确认「电池恢复后自动开机输出」已开启——UPS 关输出后来电必须自动恢复。
-4. 探测 RFC1628 控制组是否可写：`snmpset -v2c -c <RW社区> <NMC_IP> .1.3.6.1.2.1.33.1.8.1.0 i 1`；若失败，把配置文件的 `UPS_OUTPUT_OFF` 改为 `0`，改用 Web「关机排程」。
+4. 探测 EPPC 控制组是否可写：`snmpset -v2c -c <RW社区> <NMC_IP> 1.3.6.1.4.1.935.10.1.1.8.3.0 i 2`（写 2 是取消动作，不断电）；回显 `INTEGER: 2` 即可用。若失败，把配置文件的 `UPS_OUTPUT_OFF` 改为 `0`，改用 Web「关机排程」。
 5. 记录 NMC-G2 的 IP（填入 `/etc/ups-orchestrator.conf` 的 `NMC_IP`，以及 `/etc/nut/ups.conf` 的 `port`）。
 6. **配置网络唤醒（WoL）**〔建议〕：设置 → 网络唤醒 → 添加 NAS 的 MAC 地址并启用；点「测试」确认能唤醒。用于补掉"NAS 被 SSH 关机后、UPS 输出未断时不自启"的盲区（详见「NMC-G2 其他可用能力」）。
 7. **配置电池测试排程**〔建议〕：控制 → 电池测试排程，每月一次、非业务时段，用于持续验证电池后备时间。
@@ -1440,7 +1460,7 @@ sqlite3 /var/lib/ups-orchestrator/inventory.db "
     RO `public` 若也要改，还得同步改 `/etc/nut/ups.conf` 并重启 `nut-driver@c10ks`。
 - **x86 主机关输出延时**：`UPS_OUTPUT_DELAY` 必须大于主机 poweroff 耗时，否则主机会在关机中途被硬断电。
 - **RFC1628 控制组兼容性**：若 NMC-G2 不支持写对象，主动关输出会失败（日志有警告），退回 Web 关机排程 + 低电量兜底。
-- **延时窗口内来电**：`upsShutdownAfterDelay` 倒计时期间若市电恢复，NMC 未必取消倒计时；最坏情况是输出短暂关闭后由 `upsStartupAfterDelay` 立即恢复，设备重启一次但无害。若要主动取消：`snmpset -v2c -c <RW社区> <NMC_IP> .1.3.6.1.2.1.33.1.8.2.0 i -1`。
+- **延时窗口内来电**：`upsEControlOutputOffDelay` 倒计时期间若市电恢复，NMC **不会**自动取消——这正是脚本在步骤 7 入口做 `power_restored` 检查的原因（提交点前来电则跳过关输出）。若已进入倒计时才来电，最坏情况是输出短暂关闭后由 `upsEControlOutputOnDelay=0` 立即恢复，设备重启一次但无害。若要主动取消：`snmpset -v2c -c <RW社区> <NMC_IP> 1.3.6.1.4.1.935.10.1.1.8.3.0 i 2`。
 
 ---
 

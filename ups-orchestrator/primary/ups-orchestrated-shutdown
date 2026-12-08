@@ -184,19 +184,49 @@ discover_ceph_nodes(){
 }
 
 
-# 通过 RFC1628 标准 MIB 预约关 UPS 输出；来电后由 NMC 自动恢复
-# 顺序不可乱：先设好「关机后的行为」，最后一步才触发倒计时
+# 通过山特 EPPC-MIB 预约关 UPS 输出；来电后由 NMC 自动恢复
+#
+# 为什么不用 RFC1628 标准 MIB：实测这台 C10KS + NMC-G2 写标准控制组
+# (1.3.6.1.2.1.33.1.8.x) 返回 genError，agent 不实现标准 MIB 的 SET。
+# 山特把控制功能放在私有 EPPC-MIB（企业号 935），2026-12-08 实测可用。
+#
+# 对象均为【标量】——实例号用 .0，不是 .1（MIB 中无 upsEControlTable / INDEX，
+# 写成 .1 会得到 No Such Object，极易误判为"设备不支持控制"）：
+#   .8.1.0  upsEControlOutputOffDelay      r/w  关输出延迟（秒），-1..2147483647
+#   .8.2.0  upsEControlOutputOnDelay       r/w  开机延迟（秒），有效范围 10..3600
+#   .8.3.0  upsEControlOutputOnOffControl  r/w  1=关输出 2=取消 3=先关后开(Sleep) 4=none
+#   .8.7.0  upsESystemMasterOffDelay       r/o  剩余秒数，-1 表示无待处理关机
+#
+# 顺序不可乱：MIB 原文要求先设好延迟、再触发 OnOffControl，延迟才生效。
+# 写入 .8.3.0 后回读会变成 4(none)——它是动作触发器，执行完自动复位，属正常。
 schedule_ups_output_off(){
-  local base=".1.3.6.1.2.1.33.1.8"
+  local base="1.3.6.1.4.1.935.10.1.1.8"
+  local delay="$1"
   if ! command -v snmpset >/dev/null 2>&1; then
     log "  snmpset 不存在，跳过主动关输出（依赖 NMC 低电量策略兜底）"
     return 1
   fi
-  snmpset -v2c -c "$SNMP_RW_COMMUNITY" "$NMC_IP" "$base.1.0" i 1 >> "$LOG" 2>&1 || { log "  警告：设 upsShutdownType=output 失败"; return 1; }
-  snmpset -v2c -c "$SNMP_RW_COMMUNITY" "$NMC_IP" "$base.3.0" i 0 >> "$LOG" 2>&1 || { log "  警告：设 upsStartupAfterDelay=0 失败"; return 1; }
-  snmpset -v2c -c "$SNMP_RW_COMMUNITY" "$NMC_IP" "$base.5.0" i 1 >> "$LOG" 2>&1 || { log "  警告：设 upsAutoRestart=on 失败"; return 1; }
-  snmpset -v2c -c "$SNMP_RW_COMMUNITY" "$NMC_IP" "$base.2.0" i "$1" >> "$LOG" 2>&1 || { log "  警告：触发 upsShutdownAfterDelay 失败"; return 1; }
-  log "  已预约 $1 秒后关闭 UPS 输出（来电后由 NMC 自动恢复输出）"
+
+  # 1) 关输出延迟（秒）
+  snmpset -v2c -c "$SNMP_RW_COMMUNITY" "$NMC_IP" "$base.1.0" i "$delay" >> "$LOG" 2>&1 \
+    || { log "  警告：设 upsEControlOutputOffDelay=${delay} 失败"; return 1; }
+
+  # 2) 开机延迟：写 0 表示来电后立即恢复输出（必须显式写，NMC 可能残留旧值）
+  snmpset -v2c -c "$SNMP_RW_COMMUNITY" "$NMC_IP" "$base.2.0" i 0 >> "$LOG" 2>&1 \
+    || log "  提示：设 upsEControlOutputOnDelay=0 失败（不影响关输出，来电后可能延迟上电）"
+
+  # 3) 触发关输出序列：1 = upsEOutputOff
+  snmpset -v2c -c "$SNMP_RW_COMMUNITY" "$NMC_IP" "$base.3.0" i 1 >> "$LOG" 2>&1 \
+    || { log "  警告：触发 upsEControlOutputOnOffControl=upsEOutputOff 失败"; return 1; }
+
+  # 4) 验证倒计时真的起来了（.8.7.0 应为正整数；-1 表示没启动）
+  local rdy
+  rdy=$(snmpget -v2c -c "$SNMP_RW_COMMUNITY" -Ov "$NMC_IP" "$base.7.0" 2>/dev/null | tr -d '" \r')
+  case "$rdy" in
+    -*|"") log "  警告：倒计时未启动（upsESystemMasterOffDelay='${rdy}'），UPS 输出可能不会关闭" ;; 
+    *)    log "  已预约 ${delay} 秒后关闭 UPS 输出（NMC 回显剩余 ${rdy}s，来电后自动恢复输出）" ;;
+  esac
+  return 0
 }
 
 # 检查市电是否恢复；返回 0 表示已恢复
@@ -622,7 +652,7 @@ elif [ "$DRYRUN" -eq 1 ]; then
   # 演练绝不真发 snmpset —— 一旦发出，真会把 UPS 输出关掉
   # 标题行不能省：其他步骤的 DRYRUN 分支都有标题，这里漏掉会让演练日志缺"步骤 7/8"
   log "步骤 7/8：预约关闭 UPS 总输出（网络设备随之断电，来电自动恢复）"
-  log "  [DRYRUN] 将执行：snmpset 四次写入，预约 ${UPS_OUTPUT_DELAY}s 后关 UPS 总输出"
+  log "  [DRYRUN] 将执行：EPPC-MIB 依次写 .8.1.0=${UPS_OUTPUT_DELAY}、.8.2.0=0、.8.3.0=1，预约 ${UPS_OUTPUT_DELAY}s 后关 UPS 总输出"
   log "  [DRYRUN] （未真正下发，避免误关真实 UPS 输出）"
   command -v state_step >/dev/null 2>&1 && state_step ups done "[模拟] 未真正关输出"
 else
