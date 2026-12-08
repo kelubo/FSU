@@ -620,6 +620,8 @@ elif power_restored; then
   command -v state_step >/dev/null 2>&1 && state_step ups skipped "市电已恢复"
 elif [ "$DRYRUN" -eq 1 ]; then
   # 演练绝不真发 snmpset —— 一旦发出，真会把 UPS 输出关掉
+  # 标题行不能省：其他步骤的 DRYRUN 分支都有标题，这里漏掉会让演练日志缺"步骤 7/8"
+  log "步骤 7/8：预约关闭 UPS 总输出（网络设备随之断电，来电自动恢复）"
   log "  [DRYRUN] 将执行：snmpset 四次写入，预约 ${UPS_OUTPUT_DELAY}s 后关 UPS 总输出"
   log "  [DRYRUN] （未真正下发，避免误关真实 UPS 输出）"
   command -v state_step >/dev/null 2>&1 && state_step ups done "[模拟] 未真正关输出"
