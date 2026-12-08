@@ -719,7 +719,7 @@ ipmitool -I lanplus -H <BMC_IP> -U <user> -P <pass> chassis power status
 
 树莓派其余部署要点：
 
-- **系统**：Raspberry Pi OS Lite，装 `nut nut-server nut-client snmp`；`snmp-ups` 驱动在 ARM 上正常支持，`ups.conf` 照抄即可。
+- **系统**：Raspberry Pi OS Lite，装 `nut-client nut-server nut-snmp snmp`；`snmp-ups` 驱动在 ARM 上正常支持，`ups.conf` 照抄即可。
 - **网络**：用有线网口，不用 WiFi——WiFi 依赖 AP，AP 重启期间 NUT 会失联。
 - **存储**：NUT 日志持续写，建议高耐久 SD 卡（SanDisk Max Endurance）或 USB SSD；日志可放 tmpfs 减少写入。
 - **供电**：USB-C 电源适配器质量要好，确保电池耗尽再恢复时输出稳定。
@@ -1457,13 +1457,13 @@ static domain_name_servers=192.168.1.1
 
 ```bash
 apt update && apt upgrade -y
-apt install -y nut nut-server nut-client snmp
+apt install -y nut-client nut-server nut-snmp snmp
 ```
 
-`snmp-ups` 驱动包含在 `nut-server` 里，不用装 `snmpd` 守护进程（只是 SNMP 客户端）；但要装 `snmp` 包提供 `snmpset` 命令行工具，供编排末尾关 UPS 输出用。验证驱动存在：
+`snmp-ups` 驱动在 Debian/Ubuntu 上**单独打包为 `nut-snmp`**，不包含在 `nut-server` 里。漏装时 `upsdrvctl` 会报 `Can't start /usr/libexec/nut/snmp-ups: No such file or directory`（2026-12-08 在 fsu-orch01 上实测确认）。不用装 `snmpd` 守护进程（只用 SNMP 客户端）；但要装 `snmp` 包提供 `snmpset` 命令行工具，供编排末尾关 UPS 输出用。验证驱动存在：
 
 ```bash
-dpkg -L nut-server | grep snmp-ups
+dpkg -L nut-snmp | grep snmp-ups
 ```
 
 ### A4. 配置 NUT（6 个文件）

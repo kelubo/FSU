@@ -112,7 +112,7 @@ fi
 # ============================================================
 hdr "1. 安装系统依赖"
 
-PKGS="nut-client nut-server snmp curl python3"
+PKGS="nut-client nut-server nut-snmp snmp curl python3"
 MISSING=""
 for p in $PKGS; do
   dpkg -s "$p" >/dev/null 2>&1 || MISSING="$MISSING $p"
