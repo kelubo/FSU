@@ -868,14 +868,74 @@ ipmitool -I lanplus -H <BMC_IP> -U <user> -P <pass> chassis power status
 
 ### 2. SSH 免密
 
-在 NUT 主机上生成密钥并分发到所有节点：
+**这是硬性前提，不是优化项。** 编排脚本第 43 行的 SSH 定义为：
 
 ```bash
-ssh-keygen -t ed25519 -f /root/.ssh/id_ed25519 -N ''
+SSH="ssh -o BatchMode=yes -o ConnectTimeout=5 -o StrictHostKeyChecking=no"
+```
+
+`BatchMode=yes` 禁止一切交互式提问：密码提示、host key 确认、私钥 passphrase，遇到即失败退出。
+所以没配免密不是「慢一点」，而是立即失败。
+
+**失败后果链**：`ups-stop-guests` / `ups-shutdown-pve` 全部失败 → 节点关不掉
+→ UPS 输出关了但服务器还开着 → 电池耗光后硬断电。
+比直接硬断更危险，因为面板显示「已编排」，人会以为已经关了。
+
+**必须覆盖的 SSH 目标**（脚本会连到的每一类主机）：
+
+| 目标 | 来源配置 | 执行的操作 |
+|---|---|---|
+| 所有 PVE/Ceph 节点 | `CEPH_NODES` 或 `pvecm nodes` 自动发现 | `ups-stop-guests`、`ups-shutdown-pve`、`ceph -s`、`ceph mon dump`、`ceph osd set` |
+| GPU 节点 | `GPU_NODES` | `ups-shutdown` |
+| 普通 Linux 节点 | `LINUX_NODES` | `ups-shutdown` |
+| NAS | `NAS_SSH_HOST` | `sudo /sbin/poweroff` |
+| 隔离内网 PVE | `ISOLATED_PVE` | 格式带密码，**不走免密**，见下文配置说明 |
+
+在 NUT 主机上以 **root** 生成密钥并分发：
+
+```bash
+ssh-keygen -t ed25519 -f /root/.ssh/id_ed25519 -N ''     # -N '' 必须有，见坑①
 for h in srv1 srv2 pve1 pve2 pve3 pve4 pve5 pve6 pve7 <GPU节点主机名>; do
-  ssh-copy-id -i /root/.ssh/id_ed25519.pub root@$h
+  ssh-copy-id -i /root/.ssh/id_ed25519.pub root@$h        # 会问一次目标机密码，正常
 done
 ```
+
+**逐台验证（不能省，`for` 循环不报错不代表全成功）**
+
+```bash
+for h in srv1 srv2 pve1 pve2 pve3 gpu1; do
+  printf '%-10s ' "$h"
+  ssh -o BatchMode=yes -o ConnectTimeout=5 root@$h hostname 2>&1 | tail -1
+done
+```
+
+判据：**每行都返回该主机名**，无 `Permission denied`、无 `Host key verification failed`。
+
+必须用 `-o BatchMode=yes` 测。用普通 `ssh root@pve1 hostname` 测会骗人——
+它需要密码时会等你输入，你输了就以为通了，实际无人值守时照样失败。
+
+**三个坑**
+
+① **`-N ''` 不能漏**。密钥加密钥短语的话，关机时无人能解锁，`BatchMode` 直接失败。
+不建议用 `ssh-agent` 规避——agent 里没有密钥的时段，恰恰是最需要关机的异常时段。
+
+② **`StrictHostKeyChecking=no` 关掉的是确认，不是指纹管理**。脚本已带此参数，
+首次连接不会卡在 `yes/no`，但也意味着无中间人防护。内网可接受；
+更严谨可先 `ssh-keyscan` 收集指纹、人工核对后写入 `known_hosts`。
+
+③ **必须允许 root 用密钥登录**。逐台确认：
+
+```bash
+grep -E "^PermitRootLogin" /etc/ssh/sshd_config
+```
+
+`prohibit-password`（允许密钥、禁密码）**可以**，正是我们要的；
+若是 `no` 需改为 `prohibit-password` 并 `systemctl reload sshd`。
+PVE 8 新装可能默认不建 root 密码登录，需确认 `ceph` / `pvesh` 权限可用。
+
+**关于 `CEPH_FLAG_NODE`**：所有 `ceph` 命令都走这一台（留空则取 `CEPH_NODES` 第一个）。
+它必须免密、且必须活到步骤 6 之前，否则 `ceph osd set` 发不出去。
+脚本把 MON 排到最后正是为此，但**建议显式指定一台 MON 节点**，而非依赖「取第一个」。
 
 ### 3. NUT 主机
 
