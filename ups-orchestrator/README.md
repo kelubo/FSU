@@ -1517,12 +1517,30 @@ NOTIFY_WECOM_WEBHOOK="https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=..."
  PVE+Ceph 集群  GPU 服务器   Linux 节点  QNAP NAS
     │ VM
     ├─ FSU 监控端（Go + InfluxDB）        ← 按新原型重构中
-    ├─ CMDB（Spring Boot + Redis）        ← 唯一在用的系统，修改中
-    └─ MySQL 192.168.4.100:3306           ← 独立 VM，非容器
+    │
+    └─ CMDB 应用  192.168.4.19            ← 唯一在用的系统，修改中
+         Spring Boot :8089 + Redis + Nginx
+              │ JDBC
+              ▼
+       MySQL 192.168.4.100:3306           ← 独立 VM，非容器
          ├── cmdb     （CMDB 自有 35 表）
          ├── fsu      （传感器登记、点位、监控字段）
          └── shared   （资产 + node_shutdown_profile）
 ```
+
+**IP 与角色对照**（易混淆，单列）：
+
+| IP | 角色 | 说明 |
+|---|---|---|
+| `192.168.1.240` | NMC-G2 管理卡 | UPS 网卡，SNMP v2c |
+| `192.168.4.66` | 树莓派 | NUT + Ansible + 编排 + 看板 |
+| **`192.168.4.19`** | **CMDB 应用服务器** | Spring Boot / Redis / Nginx |
+| **`192.168.4.100`** | **MySQL 数据库服务器** | 三 schema：`cmdb` / `fsu` / `shared` |
+
+**CMDB 应用与数据库是两台不同的机器**（`.19` 与 `.100`）。
+`application-prod.yml` 里只有 JDBC 指向 `192.168.4.100:3306/cmdb`；
+CMDB 自身监听 `:8089`，由同机 Nginx 反代。
+
 
 **三个已核实的纠正**（避免按旧假设设计）：
 
