@@ -657,6 +657,64 @@ RW community 仅限内网使用。**本项目决策沿用默认 `private`**（�
 
 **第二类 VM 数量待确认**：数量会变，决定 `startall-onboot-delay` 取值（节点级，最大 300 秒）。当前按保守值 **180 秒**配置，后续按实际数量调整；数量变化不影响 Ceph 等待逻辑，只影响串行启动耗时。已记录待办。
 
+#### ⚠️ 有依赖关系的应用必须正确设置启动顺序（CMDB / MySQL 案例）
+
+**这是一个新出现的具体风险，必须单列。** CMDB 的应用与数据库是**两台不同的机器**：
+
+| 组件 | IP | 依赖 |
+|---|---|---|
+| MySQL 数据库 | `192.168.4.100` | 无（最底层） |
+| CMDB 应用（Spring Boot + Redis） | `192.168.4.19` | **必须先有 MySQL** |
+| FSU 监控端（Go + InfluxDB） | 待定 | 若走 MySQL `fsu` schema，同样依赖 MySQL |
+
+**问题**：若 CMDB 应用先于 MySQL 启动，Spring Boot 连不上 JDBC，会启动失败。
+**更糟的是**：它通常不会自己重试成功——Spring Boot 数据源初始化失败是**直接退出**，
+虽然容器/systemd 配了 `restart` 会重试，但重试几次后可能进入 `Restart=on-failure` 的退避甚至放弃，
+**最终结果是「机器都起来了，但 CMDB 是死的」**，而人未必立刻发现。
+
+**两种情况的处理方式不同：**
+
+**① 若 MySQL 与 CMDB 应用在同一 PVE 节点** → 用 `startup: order` 就能解决：
+
+```bash
+# MySQL 先起（order 小）
+qm set <mysql-vmid>    --onboot 1 --startup order=1
+# 应用后起（order 大），up 参数表示「等前一顺序启动后等待 N 秒再起」
+qm set <cmdb-vmid>     --onboot 1 --startup order=2,up=60
+qm set <fsu-vmid>      --onboot 1 --startup order=2,up=60   # FSU 与 CMDB 同级，可并行
+```
+
+`up=N` 是等待秒数，给 MySQL 留出完成初始化的时间。**MySQL 8 冷启动到可接受连接通常 20~60 秒**，
+实测后调整；`up` 值宁可偏大（多等 30 秒无害），不能偏小（应用抢跑就白起）。
+
+**② 若两台 VM 在不同 PVE 节点** → **`startup: order` 完全无效**：
+
+PVE 的 `startup` 参数是**节点级、guest 级**的本地排序，**不跨节点协调**。
+两个节点各自启动自己的 guest，谁先谁后完全看节点开机速度，无法保证 MySQL 先就绪。
+
+**这种情况下必须靠应用侧容错**，三种做法按推荐度排序：
+
+| 方案 | 做法 | 评价 |
+|---|---|---|
+| **A. 应用侧持久重试**（推荐） | Spring Boot 用 `spring.datasource.hikari.initialization-fail-timeout=-1` + 连接重试；或用 `docker-compose` 的 `depends_on: condition: service_healthy`（若用容器） | 治本，不依赖任何外部时序假设 |
+| **B. systemd 包装** | 用 `ExecStartPre` 脚本循环 `nc -z 192.168.4.100 3306` 直到通（带上限，如 300 秒） | 简单可靠，但要给每个依赖方都写一遍 |
+| **C. 加大 `startall-onboot-delay`** | 靠时间差覆盖 | **最不可靠**——纯赌，节点慢一点就失败 |
+
+**A 是首选**：让应用自己容忍数据库暂时不可达，比在编排层猜时序健壮得多。
+
+**③ 关机侧的顺序也要对**（反序）：CMDB 应用与 FSU **先于** MySQL 停止，否则数据库先下线、
+应用报连接错误。若在同一节点，`startup: order` 天然反序关停（order 大的先停）；
+跨节点则同 ②，需要在应用侧做优雅退出（`kill` 时先停应用、后停库）。
+
+**核实清单（部署时必须逐项确认）**：
+
+- [ ] MySQL（`.100`）与 CMDB 应用（`.19`）是否在同一 PVE 节点？
+- [ ] MySQL 是否设了 `onboot: 1` 且 `startup: order` 最小？
+- [ ] CMDB 应用是否设了 `onboot: 1`？若跨节点，是否已有连接重试机制？
+- [ ] FSU 重构后若接入 MySQL，同样要按此规则设置
+- [ ] 冷启动实测：从 `qm start` 到 MySQL 可接受连接实际耗时多少？据此定 `up` 值
+
+
 - **树莓派**：`UPS_OUTPUT_DELAY=10`，编排结束后 10 秒断电，来电自动启动；`HOST_SHUTDOWN=0` 表示不主动执行 `poweroff`，与“被 UPS 断电后自动上电”不矛盾。
 - **x86 主机**：`HOST_SHUTDOWN=1` 时必须把 `UPS_OUTPUT_DELAY` 改为 `180`（大于主机 poweroff 耗时），否则主机还没关完就被硬断电。
 
