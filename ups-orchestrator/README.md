@@ -1243,7 +1243,7 @@ NOTIFY_WECOM_WEBHOOK="https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=..."
 
 ## 与 FSU 监控系统的结合方式
 
-本编排与 FSU 机房动力环境监测系统（`D:/Git/FSU`）是**两套独立系统**，只通过两个明确定义的接口相连，不做代码级融合。
+本编排与 FSU 机房动力环境监测系统（`D:/Git/Projects/FSU`）是**两套独立系统**，只通过两个明确定义的接口相连，不做代码级融合。
 
 ### 为什么分成两套
 
